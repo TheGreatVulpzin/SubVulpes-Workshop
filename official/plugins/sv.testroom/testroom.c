@@ -22,9 +22,9 @@
 #include "sv_config.h"
 #include "sv_plugins_api.h"
 
-#define VERSION "0.3.0"
+#define VERSION "0.3.1"
 #define LINE_MAX_CHARS 60
-#define MAX_TESTS 96
+#define MAX_TESTS 120
 
 static const SvHost *host;
 static SvOwner self;
@@ -44,7 +44,7 @@ static const SvPlugins *plugins_api;
 enum { TODO, PASS, FAIL, SKIP };
 /* What a test changed on the player, so the next test or /test stop can undo it. */
 enum { T_HEALTH = 1, T_BLEED = 2, T_STUN = 4, T_DEALT = 8, T_LOOKS = 16, T_TYPES = 32, T_DEATH = 64, T_PHONE = 128, T_AI = 256, T_MONEY = 512, T_ECON = 1024, T_MISSION = 2048, T_SHOP = 4096,
-    T_SETTING = 8192 };
+    T_SETTING = 8192, T_CLOCK = 16384, T_LOCK = 32768, T_TRAIN = 65536, T_VOICE = 131072 };
 #define EVENTS_BASE (SV_EVENT_EXT_BIT(1) | SV_EVENT_TICK | SV_EVENT_CHAT | SV_EVENT_ROUND | SV_EVENT_VEHICLE | SV_EVENT_SHOT | SV_EVENT_OBJECT_GONE | SV_EVENT_ITEM |\
     SV_EVENT_SETTING | SV_EVENT_CONFIG)
 
@@ -64,6 +64,9 @@ static unsigned touched;
 static uint32_t block_area, block_material;
 static int32_t block_cell[3];
 static int block_placed;
+static int effects_step, aim_step, key_step, color_step, train_step, lock_on;
+static int32_t saved_clock;
+static SvEntity train_ref;
 static int32_t saved_looks[SV_LOOK_COUNT];
 static SvEntity made_objects[6], made_players[4], made_items[24];
 static int made_object_count, made_player_count, made_item_count;
@@ -203,6 +206,37 @@ static SvVector beside(const SvHumanState *human, float dx, float dy, float dz)
     return offset(human->position, dx, dy, dz);
 }
 
+/* The sound of the voice cases. The test room makes it: a WAV file in memory, 8000 Hz, mono, 16 bits. */
+static unsigned char tone[44 + 8000 * 2 * 3];
+static SvEntity voice_source;
+static int voice_step;
+
+static size_t make_tone(int seconds)
+{
+    int samples = 8000 * seconds, i;
+    uint32_t data = (uint32_t)samples * 2u, v;
+    memcpy(tone, "RIFF", 4);
+    v = 36u + data;
+    memcpy(tone + 4, &v, 4);
+    memcpy(tone + 8, "WAVEfmt ", 8);
+    v = 16;
+    memcpy(tone + 16, &v, 4);
+    tone[20] = 1; tone[21] = 0; tone[22] = 1; tone[23] = 0;
+    v = 8000;
+    memcpy(tone + 24, &v, 4);
+    v = 16000;
+    memcpy(tone + 28, &v, 4);
+    tone[32] = 2; tone[33] = 0; tone[34] = 16; tone[35] = 0;
+    memcpy(tone + 36, "data", 4);
+    memcpy(tone + 40, &data, 4);
+    for (i = 0; i < samples; ++i) {
+        double hertz = (i / 4000) % 2 ? 880.0 : 440.0; /* the note changes every half second */
+        short x = (short)(9000.0 * sin(6.283185307179586 * hertz * i / 8000.0));
+        memcpy(tone + 44 + 2 * i, &x, 2);
+    }
+    return 44u + data;
+}
+
 static void forget(void)
 {
     made_object_count = made_player_count = made_item_count = 0;
@@ -288,6 +322,23 @@ static void cleanup(void)
         props->set(self, prop_id("item_type.bullet_speed"), 0, 4, v);
         v.f = saved_bullet_mass;
         props->set(self, prop_id("bullet_type.mass"), 0, 3, v);
+    }
+    if ((touched & T_CLOCK) && props) {
+        SvValue v;
+        v.i = saved_clock;
+        props->set(self, prop_id("world.clock"), 0, 0, v);
+    }
+    if ((touched & T_LOCK) && tester) {
+        change->input_lock(self, tester, 0);
+        lock_on = 0;
+    }
+    if ((touched & T_VOICE) && voice_source) {
+        change->voice_stop(self, voice_source);
+        voice_source = 0;
+    }
+    if ((touched & T_TRAIN) && train_ref) {
+        change->train_speed(self, train_ref, -1.0f);
+        train_ref = 0;
     }
     if (tester && touched && body(&player, &human) == SV_OK) {
         if (touched & T_HEALTH)
@@ -2197,6 +2248,357 @@ static SvResult t_chase_go(void)
     return r;
 }
 
+/* ------------------------------------------------------------ the API of November 2026 */
+
+static SvResult t_possess_go(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvResult r = ai ? body(&player, &human) : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        r = ai->unpossess(self, player.entity);
+    if (r == SV_OK)
+        say("The possession ended. You have your old body back, and the bot has its own.");
+    return r;
+}
+
+static SvResult t_effects(void)
+{
+    SvResult r = ai ? t_chase() : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        r = ai->chase_effects(self, last_npc, 0);
+    effects_step = 0;
+    if (r == SV_OK)
+        say("A car with a bot driver stands beside you. Its chase is off. Type /test go for each effect.");
+    return r;
+}
+
+static SvResult t_effects_go(void)
+{
+    static const uint32_t masks[] = { SV_CHASE_SPEED, SV_CHASE_LATERAL, SV_CHASE_LANE, SV_CHASE_LIGHTS, SV_CHASE_ALL, 0 };
+    static const char *const names[] = { "a higher speed", "a wider lateral limit", "lane changes", "no stop at red lights",
+        "all four", "none" };
+    SvResult r = ai ? ai->chase_effects(self, last_npc, masks[effects_step]) : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        sayf("Chase effect on: %s. Type /test go for the next one.", names[effects_step]);
+    effects_step = (effects_step + 1) % 6;
+    return r;
+}
+
+static SvResult t_aim_at(void)
+{
+    SvResult r = ai ? t_npc() : SV_INCOMPATIBLE;
+    aim_step = 0;
+    touched |= T_AI;
+    if (r == SV_OK)
+        say("A bot stands beside you. Type /test go: it turns its view to you. Another go: to a point above you.");
+    return r;
+}
+
+static SvResult t_aim_at_go(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvAiAimTarget target = { sizeof target };
+    SvResult r = ai ? body(&player, &human) : SV_INCOMPATIBLE;
+    if (r != SV_OK)
+        return r;
+    if (aim_step == 0) {
+        target.kind = SV_AIM_ENTITY;
+        target.entity = player.human;
+    } else {
+        target.kind = SV_AIM_POINT;
+        target.point = offset(human.position, 0.0f, 30.0f, 0.0f);
+    }
+    r = ai->aim_at(self, last_npc, &target, 600);
+    if (r == SV_OK)
+        say(aim_step == 0 ? "The bot looks at you for 10 seconds." : "The bot looks at a point 30 units above you for 10 seconds.");
+    aim_step ^= 1;
+    return r;
+}
+
+static SvResult t_partial(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvAiInput input = { sizeof input };
+    SvResult r = ai ? t_npc() : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        r = body(&player, &human);
+    if (r != SV_OK)
+        return r;
+    touched |= T_AI;
+    r = ai->destination(self, last_npc, offset(human.position, 25.0f, 0.0f, 0.0f));
+    if (r == SV_OK)
+        r = ai->override_input_partial(self, last_npc, &input, SV_AI_PART_VIEW, 0, 600);
+    if (r == SV_OK)
+        say("The bot walks 25 units to the side, but its view stays fixed to one direction for 10 seconds.");
+    return r;
+}
+
+static SvResult t_street_list(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvAiStreetPosition list[SV_AI_STREET_LIST_MAX];
+    uint32_t count = 0, i;
+    double dx, dz;
+    SvResult r = ai ? body(&player, &human) : SV_INCOMPATIBLE;
+    if (r != SV_OK)
+        return r;
+    for (i = 0; i < SV_AI_STREET_LIST_MAX; ++i)
+        list[i].size = sizeof list[i];
+    r = ai->street_list(self, human.position, 60.0f, NULL, list, SV_AI_STREET_LIST_MAX, &count);
+    if (r == SV_NOT_FOUND) {
+        say("No free street position within 60 units. Walk to a street and run this test again.");
+        return SV_OK;
+    }
+    if (r == SV_OK) {
+        dx = list[0].position.x - human.position.x;
+        dz = list[0].position.z - human.position.z;
+        sayf("%u street positions. The nearest is on road %u, %.0f units away.", count, list[0].point.road, sqrt(dx * dx + dz * dz));
+    }
+    return r;
+}
+
+static SvResult t_color(void)
+{
+    SvResult r = t_car();
+    color_step = 0;
+    if (r == SV_OK)
+        say("A car stands beside you. Type /test go to change its color value. Say no if the car never changes color.");
+    return r;
+}
+
+static SvResult t_color_go(void)
+{
+    SvObjectState car = { sizeof car };
+    SvResult r = set_int("object.color", last_car, color_step % 6);
+    if (r == SV_OK)
+        r = game->object(self, last_car, &car);
+    if (r == SV_OK) {
+        sayf("The server says the color value is %d.", car.color);
+        r = car.color == color_step % 6 ? SV_OK : SV_FAILED;
+    }
+    ++color_step;
+    return r;
+}
+
+static SvResult t_key(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvResult r = t_car();
+    if (r == SV_OK)
+        r = body(&player, &human);
+    if (r == SV_OK)
+        r = change->vehicle_enter(self, player.human, last_car, 0);
+    key_step = 0;
+    if (r == SV_OK)
+        say("You sit in a car. Drive. Type /test go: the key goes away. Say no if the engine keeps running.");
+    return r;
+}
+
+static SvResult t_key_go(void)
+{
+    SvObjectState car = { sizeof car };
+    SvResult r = set_int("object.key_away", last_car, key_step ? 0 : 1);
+    if (r == SV_OK)
+        r = game->object(self, last_car, &car);
+    if (r == SV_OK)
+        sayf("The server says key_away is %d.", car.key_away);
+    key_step ^= 1;
+    return r;
+}
+
+static SvResult t_input_lock(void)
+{
+    lock_on = 0;
+    say("Type /test go to lock your body and your view. Another go frees you. Say no if you can still move.");
+    return SV_OK;
+}
+
+static SvResult t_input_lock_go(void)
+{
+    SvResult r = change->input_lock(self, tester, lock_on ? 0 : SV_INPUT_LOCK_ALL);
+    if (r == SV_OK) {
+        touched |= T_LOCK;
+        lock_on ^= 1;
+        say(lock_on ? "You are locked. Try to walk, jump and turn." : "You are free.");
+    }
+    return r;
+}
+
+static SvResult t_clock(void)
+{
+    SvValue v;
+    SvResult r = props->get(self, prop_id("world.clock"), 0, 0, &v);
+    if (r == SV_OK) {
+        saved_clock = v.i;
+        sayf("The world clock reads %d. Type /test go to move it 18000 ahead. Missions that end before it expire.", v.i);
+    }
+    return r;
+}
+
+static SvResult t_clock_go(void)
+{
+    SvValue v;
+    uint32_t id = prop_id("world.clock");
+    SvResult r = props->get(self, id, 0, 0, &v);
+    if (r != SV_OK)
+        return r;
+    v.i = (v.i / 10) * 10 + 18000;
+    if (v.i > 0x3b537f - 20000)
+        v.i = 1728000;
+    r = props->set(self, id, 0, 0, v);
+    if (r == SV_OK) {
+        touched |= T_CLOCK;
+        sayf("The clock is now %d. Look at the sky. The next test puts the clock back.", v.i);
+    }
+    return r;
+}
+
+static SvResult find_train(void)
+{
+    SvEntity page[64];
+    SvObjectState object = { sizeof object };
+    uint32_t cursor = 0, count, next, i;
+    while (cursor < 1024) {
+        if (game->entities(self, SV_ENTITY_OBJECT, cursor, page, 64, &count, &next) != SV_OK)
+            return SV_FAILED;
+        for (i = 0; i < count; ++i) {
+            object.size = sizeof object;
+            if (game->object(self, page[i], &object) == SV_OK && object.type == 12) {
+                train_ref = page[i];
+                return SV_OK;
+            }
+        }
+        if (next <= cursor)
+            break;
+        cursor = next;
+    }
+    return SV_NOT_FOUND;
+}
+
+static SvResult t_train(void)
+{
+    SvResult r = find_train();
+    train_step = 0;
+    if (r == SV_OK)
+        say("Found a train. Type /test go: it brakes and stops, and its door opens. Then full speed. Then the game again.");
+    return r;
+}
+
+static SvResult t_train_go(void)
+{
+    static const float speeds[] = { 0.0f, 1.0f, 3.0f, -1.0f };
+    static const char *const text[] = { "The train brakes. When it stops, its door opens.", "The train runs at 1.0, 2.5 times the game speed.",
+        "The train runs at 3.0. This speed is not tested. Watch for a broken train or a train that leaves the track.",
+        "The game drives the train again." };
+    SvResult r = train_ref ? change->train_speed(self, train_ref, speeds[train_step]) : SV_STATE;
+    if (r == SV_OK) {
+        touched |= T_TRAIN;
+        say(text[train_step]);
+    }
+    train_step = (train_step + 1) % 4;
+    return r;
+}
+
+static int driver_step;
+
+static SvResult t_driver(void)
+{
+    SvResult r = ai ? t_chase() : SV_INCOMPATIBLE;
+    driver_step = 0;
+    if (r == SV_OK)
+        say("A car with a bot driver stands beside you. Type /test go: slow, then fast, then very fast, then the game speed.");
+    return r;
+}
+
+static SvResult t_driver_go(void)
+{
+    static const float speeds[] = { 0.1f, 1.0f, 3.0f, -1.0f };
+    static const char *const text[] = { "The driver goes slowly (0.1).", "The driver goes fast (1.0). The game uses 0.33.",
+        "The driver goes very fast (3.0). This speed is not tested.", "The game sets the speed of the driver again." };
+    SvResult r = ai ? ai->driver_speed(self, last_npc, speeds[driver_step]) : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        say(text[driver_step]);
+    driver_step = (driver_step + 1) % 4;
+    return r;
+}
+
+static SvResult t_voice_bot(void)
+{
+    SvResult r = ai ? t_npc() : SV_INCOMPATIBLE;
+    voice_step = 0;
+    if (r == SV_OK) {
+        voice_source = last_npc;
+        say("A bot stands beside you. Type /test go: it plays a tone as its voice. Another go stops it.");
+    }
+    return r;
+}
+
+static SvResult t_voice_bot_go(void)
+{
+    SvResult r;
+    if (!voice_source)
+        return SV_STATE;
+    if (voice_step == 0) {
+        r = change->voice_play(self, voice_source, tone, (uint32_t)make_tone(3), 0, 0.0f, 0);
+        if (r == SV_OK) {
+            touched |= T_VOICE;
+            say("The bot plays a tone of 3 seconds: 440 Hz, then 880 Hz. Wait a moment, the server makes the sound first.");
+        } else if (r == SV_INCOMPATIBLE) {
+            say("This server was built without the voice encoder.");
+        }
+    } else {
+        r = change->voice_stop(self, voice_source);
+        if (r == SV_OK)
+            say("The tone stops.");
+    }
+    voice_step ^= 1;
+    return r;
+}
+
+static SvResult t_voice_item(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvEntity item = 0;
+    SvResult r = body(&player, &human);
+    voice_step = 0;
+    if (r == SV_OK)
+        r = change->item_create(self, 12, beside(&human, 30.0f, 0.5f, 0.0f), &item);
+    if (r != SV_OK)
+        return r;
+    remember(made_items, &made_item_count, 24, item);
+    voice_source = item;
+    say("An item lies 30 units from you. Type /test go: it plays a looping tone. Walk away: past 80 units you hear nothing. Another go stops it.");
+    return SV_OK;
+}
+
+static SvResult t_voice_item_go(void)
+{
+    SvResult r;
+    if (!voice_source)
+        return SV_STATE;
+    if (voice_step == 0) {
+        r = change->voice_play(self, voice_source, tone, (uint32_t)make_tone(3), SV_VOICE_LOOP, 80.0f, 0);
+        if (r == SV_OK) {
+            touched |= T_VOICE;
+            say("The item plays a tone in a loop, heard within 80 units of the item. If you hear nothing, say so.");
+        } else if (r == SV_INCOMPATIBLE) {
+            say("This server was built without the voice encoder.");
+        }
+    } else {
+        r = change->voice_stop(self, voice_source);
+        if (r == SV_OK)
+            say("The tone stops.");
+    }
+    voice_step ^= 1;
+    return r;
+}
+
 static const Test tests[] = {
     { "chat_all", "Sends one message to every client.", "The line 'TEST: every player sees this line.' appears in the chat.", t_chat_all, NULL },
     { "chat_private", "Sends a message to you only.", "You see the line. Other players would not.", t_chat_private, NULL },
@@ -2277,9 +2679,21 @@ static const Test tests[] = {
     { "trigger_ticks", "Makes a bandage and writes, reads and restores its trigger ticks.", "The value read back is 100.", t_trigger_ticks, NULL },
     { "remove_bot_body", "Makes a bot and asks to remove its body.", "The call is denied, because bots use npc_remove.", t_remove_bot_body, NULL },
     { "bot_policies", "Makes a bot and switches aim snap on and off, then asks for chase mode.", "Aim snap works. Chase mode says state, because the bot has no car.", t_bot_policies, NULL },
-    { "possess", "Makes a bot and gives you its body.", "You control the bot. Your old body stays standing. Type /test stop to end it.", t_possess, NULL },
+    { "possess", "Makes a bot and gives you its body. Type /test go to give the body back.", "You control the bot. Your old body stays standing. After a go you have your own body again.", t_possess, t_possess_go },
     { "block_set", "Sets one solid block in an empty cell above you. Type /test go to clear it.", "The API reports the block set and then clear. Say yes or no if you also see or feel the block.", t_block_set, t_block_set_go },
     { "chase_mode", "Makes a car with a bot driver and switches chase mode on. Type /test go to switch it off.", "The car drives at you and tries to hit you. After a go it drives as a normal bot car. Say no if it does not chase.", t_chase, t_chase_go },
+    { "chase_effects", "Makes a car with a bot driver. Type /test go to switch on one chase effect after another.", "Speed, lateral limit, lane change and red lights each change the driving alone. Say what you see.", t_effects, t_effects_go },
+    { "aim_at", "Makes a bot. Type /test go to make it look at you, and again to look at a point above you.", "The bot turns its view to the target at once and keeps it for 10 seconds.", t_aim_at, t_aim_at_go },
+    { "partial_input", "Makes a bot that walks 25 units, with its view fixed by the plugin.", "The bot walks to the side and does not turn its view for 10 seconds.", t_partial, NULL },
+    { "street_list", "Lists the free street positions within 60 units of you.", "The count and the nearest position show. Stand near a street.", t_street_list, NULL },
+    { "vehicle_color", "Makes a car. Type /test go to change its color value.", "The server reports the value. Say whether the car changes color on your screen.", t_color, t_color_go },
+    { "vehicle_key", "Puts you in a car. Type /test go to take the key away.", "The server reports key_away. The engine should stop.", t_key, t_key_go },
+    { "input_lock", "Type /test go to lock your body and your view.", "You cannot walk, jump or turn until the next go.", t_input_lock, t_input_lock_go },
+    { "world_clock", "Reads the world clock. Type /test go to move it 18000 ahead.", "The clock changes and the sky may change. The next test puts it back.", t_clock, t_clock_go },
+    { "driver_speed", "Makes a car with a bot driver. Type /test go: slow, fast, very fast, then the game speed.", "The car changes speed at each go. It still brakes at crossings and for cars ahead.", t_driver, t_driver_go },
+    { "voice_bot", "Makes a bot. Type /test go: it plays a tone as its voice. Another go stops it.", "You hear a tone of two notes from the bot, within a few seconds.", t_voice_bot, t_voice_bot_go },
+    { "voice_item", "Puts an item near you. Type /test go: it plays a looping tone. Another go stops it.", "You hear the tone near the item and nothing past 80 units.", t_voice_item, t_voice_item_go },
+    { "train_speed", "Finds a train. Type /test go to stop it, then run it fast, then give it back to the game.", "The train brakes and stops with its door open, then runs fast, then drives as before.", t_train, t_train_go },
     { "admin_arm", "Guides you through /arm with a name and with a number, and /names.", "An Uzi lands in your hand each time. /names lists the weapons.", t_admin_arm, NULL },
     { "admin_car", "Guides you through /car with color, distance, yaw and enter.", "The car has color 3, stands 10 units away, turns 90 degrees, and you can sit in it.", t_admin_car, NULL },
 };
