@@ -64,7 +64,7 @@ static unsigned touched;
 static uint32_t block_area, block_material;
 static int32_t block_cell[3];
 static int block_placed;
-static int effects_step, aim_step, key_step, color_step, train_step, lock_on;
+static int effects_step, aim_step, key_step, color_step, train_step, lock_on, drive_step, drive_back;
 static int32_t saved_clock;
 static SvEntity train_ref;
 static int32_t saved_looks[SV_LOOK_COUNT];
@@ -2538,26 +2538,43 @@ static SvResult t_clock_go(void)
     return r;
 }
 
-/* Picks the locomotive that is nearest to you, so the train that you look at is the one that the test changes. */
+static int train_looked;
+
+/* Picks the train that you look at. A line from your head follows your view and hits a piece of the train, and the locomotive nearest to the
+ * hit point is the train. When you look at no train, it picks the locomotive nearest to you and train_looked stays 0. */
 static SvResult find_train(void)
 {
     SvEntity page[64];
     SvObjectState object = { sizeof object };
     SvPlayerState player = { sizeof player };
     SvHumanState human = { sizeof human };
+    SvLineHit hit = { sizeof hit };
+    SvVector center = { 0.0f, 0.0f, 0.0f };
     uint32_t cursor = 0, count, next, i;
-    double best = 0.0, dx, dz;
+    double best = 0.0, dx, dy, dz;
     int have_body = body(&player, &human) == SV_OK, found = 0;
+    train_looked = 0;
+    if (have_body) {
+        center = human.position;
+        if (game->aim(self, player.human, 600.0f, SV_LINE_OBJECTS, &hit) == SV_OK && hit.kind == SV_HIT_OBJECT) {
+            SvObjectState seen = { sizeof seen };
+            if (game->object(self, hit.entity, &seen) == SV_OK && (seen.type == 12 || seen.type == 13)) {
+                center = hit.position;
+                train_looked = 1;
+            }
+        }
+    }
     while (cursor < 1024) {
         if (game->entities(self, SV_ENTITY_OBJECT, cursor, page, 64, &count, &next) != SV_OK)
             return SV_FAILED;
         for (i = 0; i < count; ++i) {
             object.size = sizeof object;
             if (game->object(self, page[i], &object) == SV_OK && object.type == 12) {
-                dx = have_body ? object.position.x - human.position.x : 0.0;
-                dz = have_body ? object.position.z - human.position.z : 0.0;
-                if (!found || dx * dx + dz * dz < best) {
-                    best = dx * dx + dz * dz;
+                dx = have_body ? object.position.x - center.x : 0.0;
+                dy = have_body ? object.position.y - center.y : 0.0;
+                dz = have_body ? object.position.z - center.z : 0.0;
+                if (!found || dx * dx + dy * dy + dz * dz < best) {
+                    best = dx * dx + dy * dy + dz * dz;
                     train_ref = page[i];
                     found = 1;
                 }
@@ -2570,12 +2587,19 @@ static SvResult find_train(void)
     return found ? SV_OK : SV_NOT_FOUND;
 }
 
+static void say_train_pick(void)
+{
+    say(train_looked ? "I picked the train that you look at." : "You look at no train, so I picked the train nearest to you. Look at a train and type /test again to pick it.");
+}
+
 static SvResult t_train(void)
 {
     SvResult r = find_train();
     train_step = 0;
-    if (r == SV_OK)
-        say("Found a train. Type /test go: it brakes and stops, and its door opens. Then full speed. Then the game again.");
+    if (r == SV_OK) {
+        say_train_pick();
+        say("Type /test go: the train brakes and stops, and its door opens. Then full speed. Then the game again.");
+    }
     return r;
 }
 
@@ -2733,6 +2757,99 @@ static SvResult t_voice_route_go(void)
     return r;
 }
 
+/* A train that you drive by hand: each go brakes, releases, speeds up, slows down, or turns the train around. */
+static void train_status(SvEntity train)
+{
+    SvObjectState object = { sizeof object };
+    SvValue target = { 0 }, last = { 0 }, stop = { 0 }, off = { 0 }, derailed = { 0 };
+    double speed = 0.0;
+    if (game->object(self, train, &object) == SV_OK)
+        speed = sqrt((double)object.velocity.x * object.velocity.x + (double)object.velocity.y * object.velocity.y +
+            (double)object.velocity.z * object.velocity.z);
+    if (props->get(self, prop_id("train.track_target"), train, 0, &target) != SV_OK ||
+        props->get(self, prop_id("train.track_last"), train, 0, &last) != SV_OK ||
+        props->get(self, prop_id("train.stop_ticks"), train, 0, &stop) != SV_OK ||
+        props->get(self, prop_id("train.off_track_ticks"), train, 0, &off) != SV_OK ||
+        props->get(self, prop_id("train.derailed"), train, 0, &derailed) != SV_OK) {
+        say("The train state cannot be read.");
+        return;
+    }
+    sayf("State: speed %.2f, goes to piece %d, stands on piece %d, waited %d of 1200, off the track for %d ticks, derailed %d.",
+        speed, (int)target.i, (int)last.i, (int)stop.i, (int)off.i, (int)derailed.i);
+}
+
+/* Makes the train. Forward starts at piece 2 and goes to station A (piece 74). Backward starts at station A and goes to station B (piece 28). */
+static SvResult drive_make(void)
+{
+    SvResult r;
+    if (made_train) {
+        change->train_remove(self, made_train);
+        made_train = 0;
+    }
+    r = drive_back ? change->train_create(self, 74, SV_TRAIN_STATION_B, &made_train)
+                   : change->train_create(self, 2, SV_TRAIN_STATION_A, &made_train);
+    if (r == SV_OK)
+        touched |= T_TRAINMAKE | T_TRAIN;
+    return r;
+}
+
+static int drive_existing;
+
+static SvResult t_train_drive(void)
+{
+    SvResult r;
+    drive_step = 0;
+    drive_back = 0;
+    drive_existing = 0;
+    if (find_train() == SV_OK && train_looked) {
+        /* You look at a train: this test drives that train. It makes no new one. */
+        drive_existing = 1;
+        touched |= T_TRAIN;
+        say("I picked the train that you look at. Type /test go: it brakes and opens the door, goes again, goes fast, goes slowly, and goes again.");
+        train_status(train_ref);
+        return SV_OK;
+    }
+    r = drive_make();
+    if (r == SV_OK)
+        say("You look at no train, so I made a new one. It starts at piece 2 and goes forward to station A. Type /test go: it brakes and opens the door, goes again, goes fast, goes slowly, goes again, then it turns around (a new train at station A that goes to station B). To drive a train of the game, look at it and type /test again.");
+    return r;
+}
+
+static SvResult t_train_drive_go(void)
+{
+    static const float speeds[] = { 0.0f, -1.0f, 1.0f, 0.15f, -1.0f };
+    static const char *const text[] = { "Step 1: the train brakes. When it stops, its door opens.",
+        "Step 2: the game drives the train again. The door closes and the train goes.",
+        "Step 3: the train goes fast (1.0).", "Step 4: the train goes slowly (0.15).",
+        "Step 5: the game drives the train again." };
+    SvResult r;
+    SvEntity train = drive_existing ? train_ref : made_train;
+    if (!train) {
+        say("The train is gone. Type /test again to make a new one.");
+        return SV_STATE;
+    }
+    if (drive_step < 5) {
+        r = change->train_speed(self, train, speeds[drive_step]);
+        if (r == SV_OK) {
+            say(text[drive_step]);
+            train_status(train);
+        }
+    } else if (drive_existing) {
+        r = SV_OK;
+        say("Step 6: the train of the game stays as it is. The cycle starts again. To turn a train around, type /test again while you look at no train.");
+    } else {
+        drive_back ^= 1;
+        r = drive_make();
+        if (r == SV_OK) {
+            say(drive_back ? "Step 6: a new train starts at station A and goes backward to station B."
+                           : "Step 6: a new train starts at piece 2 and goes forward to station A.");
+            train_status(made_train);
+        }
+    }
+    drive_step = (drive_step + 1) % 6;
+    return r;
+}
+
 static SvResult t_train_make(void)
 {
     SvResult r = change->train_create(self, 2, SV_TRAIN_STATION_A, &made_train);
@@ -2766,8 +2883,10 @@ static SvResult t_train_stop(void)
 {
     SvResult r = find_train();
     stop_step = 0;
-    if (r == SV_OK)
-        say("Found the train nearest to you. Type /test go: it brakes and says where it is and how long it has waited. Another go: it sets the wait to 1190 of 1200 and releases it, so a train at a station leaves in 10 ticks.");
+    if (r == SV_OK) {
+        say_train_pick();
+        say("Type /test go: it brakes and says where it is and how long it has waited. Another go: it sets the wait to 1190 of 1200 and releases it, so a train at a station leaves in 10 ticks.");
+    }
     return r;
 }
 
@@ -3045,6 +3164,7 @@ static const Test tests[] = {
     { "train_speed", "Finds a train. Type /test go to stop it, then run it fast, then give it back to the game.", "The train brakes and stops with its door open, then runs fast, then drives as before.", t_train, t_train_go },
     { "admin_arm", "Guides you through /arm with a name and with a number, and /names.", "An Uzi lands in your hand each time. /names lists the weapons.", t_admin_arm, NULL },
     { "admin_car", "Guides you through /car with color, distance, yaw and enter.", "The car has color 3, stands 10 units away, turns 90 degrees, and you can sit in it.", t_admin_car, NULL },
+    { "train_drive", "Drives the train that you look at, or makes a new one. Each go brakes it, releases it, speeds it up, slows it down, then turns a new train around.", "The train brakes and opens its door, goes again, goes fast, goes slowly, and later goes the other way. The state line shows the speed, the pieces and any derailment.", t_train_drive, t_train_drive_go },
     { "possess_keep", "Makes a bot and gives you its body, and the body keeps the team of the bot. Type /test go to give the body back.", "You control the bot. The message shows your team and the team of the body. After a go you have your own body again.", t_possess_keep, t_possess_go },
 };
 
