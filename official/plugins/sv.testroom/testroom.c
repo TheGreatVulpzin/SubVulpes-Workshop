@@ -44,7 +44,7 @@ static const SvPlugins *plugins_api;
 enum { TODO, PASS, FAIL, SKIP };
 /* What a test changed on the player, so the next test or /test stop can undo it. */
 enum { T_HEALTH = 1, T_BLEED = 2, T_STUN = 4, T_DEALT = 8, T_LOOKS = 16, T_TYPES = 32, T_DEATH = 64, T_PHONE = 128, T_AI = 256, T_MONEY = 512, T_ECON = 1024, T_MISSION = 2048, T_SHOP = 4096,
-    T_SETTING = 8192, T_CLOCK = 16384, T_LOCK = 32768, T_TRAIN = 65536, T_VOICE = 131072 };
+    T_SETTING = 8192, T_CLOCK = 16384, T_LOCK = 32768, T_TRAIN = 65536, T_VOICE = 131072, T_TRAINMAKE = 262144 };
 #define EVENTS_BASE (SV_EVENT_EXT_BIT(1) | SV_EVENT_TICK | SV_EVENT_CHAT | SV_EVENT_ROUND | SV_EVENT_VEHICLE | SV_EVENT_SHOT | SV_EVENT_OBJECT_GONE | SV_EVENT_ITEM |\
     SV_EVENT_SETTING | SV_EVENT_CONFIG)
 
@@ -165,14 +165,14 @@ static SvResult equip_hand(SvEntity item, SvEntity human)
 
 static uint32_t prop_id(const char *name)
 {
-    static struct { char name[SV_PROP_NAME_MAX]; uint32_t id; } cache[16];
+    static struct { char name[SV_PROP_NAME_MAX]; uint32_t id; } cache[48];
     static int used;
     uint32_t id = 0;
     int i;
     for (i = 0; i < used; ++i)
         if (!strcmp(cache[i].name, name))
             return cache[i].id;
-    if (props->find(self, name, &id) != SV_OK || used >= 16)
+    if (props->find(self, name, &id) != SV_OK || used >= 48)
         return 0;
     snprintf(cache[used].name, sizeof cache[used].name, "%s", name);
     cache[used++].id = id;
@@ -208,7 +208,7 @@ static SvVector beside(const SvHumanState *human, float dx, float dy, float dz)
 
 /* The sound of the voice cases. The test room makes it: a WAV file in memory, 8000 Hz, mono, 16 bits. */
 static unsigned char tone[44 + 8000 * 2 * 3];
-static SvEntity voice_source;
+static SvEntity voice_source, voice_listener, made_train;
 static int voice_step;
 
 static size_t make_tone(int seconds)
@@ -333,8 +333,15 @@ static void cleanup(void)
         lock_on = 0;
     }
     if ((touched & T_VOICE) && voice_source) {
+        if (voice_listener)
+            change->voice_route(self, voice_source, voice_listener, SV_VOICE_DEFAULT);
+        voice_listener = 0;
         change->voice_stop(self, voice_source);
         voice_source = 0;
+    }
+    if ((touched & T_TRAINMAKE) && made_train) {
+        change->train_remove(self, made_train);
+        made_train = 0;
     }
     if ((touched & T_TRAIN) && train_ref) {
         change->train_speed(self, train_ref, -1.0f);
@@ -2599,6 +2606,237 @@ static SvResult t_voice_item_go(void)
     return r;
 }
 
+/* ------------------------------------------------------------ the second set of voice, train and bot cases */
+
+static int route_step, stop_step, accuracy_step, route_open_step;
+static SvEntity route_driver;
+
+static SvResult t_voice_route(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvEntity singer_human = 0;
+    SvResult r = ai ? body(&player, &human) : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        r = make_bot(beside(&human, 8.0f, 0.5f, 0.0f), "Singer", &voice_source, &singer_human);
+    if (r == SV_OK)
+        r = change->voice_play(self, voice_source, tone, (uint32_t)make_tone(3), SV_VOICE_LOOP, 0.0f, 0);
+    if (r == SV_INCOMPATIBLE)
+        say("This server was built without the voice encoder.");
+    if (r != SV_OK)
+        return r;
+    touched |= T_VOICE;
+    voice_listener = player.entity;
+    route_step = 0;
+    say("A bot stands 8 units away and sings a looping tone. You hear it after a moment. Type /test go: you stop hearing it. Another go: you hear it at any distance (walk 300 units away). A third go: back to normal.");
+    return SV_OK;
+}
+
+static SvResult t_voice_route_go(void)
+{
+    static const uint32_t modes[] = { SV_VOICE_DENY, SV_VOICE_FORCE, SV_VOICE_DEFAULT };
+    static const char *const text[] = {
+        "The server blocks the bot for you. You must hear nothing now, even next to it.",
+        "The server forces the bot for you. Walk far away: you must still hear it.",
+        "The rule is gone. You hear the bot only within 256 units."
+    };
+    SvResult r;
+    if (!voice_source || !voice_listener)
+        return SV_STATE;
+    r = change->voice_route(self, voice_source, voice_listener, modes[route_step]);
+    if (r == SV_OK)
+        say(text[route_step]);
+    route_step = (route_step + 1) % 3;
+    return r;
+}
+
+static SvResult t_train_make(void)
+{
+    SvResult r = change->train_create(self, 70, SV_TRAIN_STATION_A, &made_train);
+    if (r == SV_OK) {
+        touched |= T_TRAINMAKE;
+        say("A new train stands on track piece 70, four pieces before station A (piece 74). It drives to the station, stops, and its door opens. Look for it near the station. If another train stands there, they may hit. Type /test go to remove it.");
+    } else if (r == SV_INVALID) {
+        say("This map has no train track with 75 pieces.");
+    } else if (r == SV_LIMIT) {
+        say("There is no room for another train (8 at most).");
+    }
+    return r;
+}
+
+static SvResult t_train_make_go(void)
+{
+    SvResult r;
+    if (!made_train)
+        return SV_STATE;
+    r = change->train_remove(self, made_train);
+    if (r == SV_OK) {
+        made_train = 0;
+        say("The locomotive and its two bogies are gone. Look for a piece that stays: that is a bug.");
+    }
+    return r;
+}
+
+static SvResult t_train_stop(void)
+{
+    SvResult r = find_train();
+    stop_step = 0;
+    if (r == SV_OK)
+        say("Found a train. Type /test go: it says where the train is and how long it has waited. Another go: it sets the wait to 1190 of 1200, so a train at a station leaves in 10 ticks.");
+    return r;
+}
+
+static SvResult t_train_stop_go(void)
+{
+    SvValue target = { 0 }, last = { 0 }, stop = { 0 };
+    SvResult r;
+    if (!train_ref)
+        return SV_STATE;
+    r = props->get(self, prop_id("train.track_target"), train_ref, 0, &target);
+    if (r == SV_OK)
+        r = props->get(self, prop_id("train.track_last"), train_ref, 0, &last);
+    if (r == SV_OK)
+        r = props->get(self, prop_id("train.stop_ticks"), train_ref, 0, &stop);
+    if (r != SV_OK)
+        return r;
+    if (stop_step == 0) {
+        sayf("The train drives to track piece %d and stands on piece %d. It has waited %d of 1200 ticks.", (int)target.i, (int)last.i, (int)stop.i);
+    } else {
+        r = set_int("train.stop_ticks", train_ref, 1190);
+        if (r == SV_OK)
+            sayf("The wait is now 1190 (it was %d). A train at a station leaves very soon. A train on the way does not change.", (int)stop.i);
+    }
+    stop_step ^= 1;
+    return r;
+}
+
+static SvResult t_accuracy(void)
+{
+    SvResult r = t_duel();
+    accuracy_step = 0;
+    if (r == SV_OK)
+        say("A shooter and a target bot stand near you. Type /test go: the shooter aims perfectly. Then very badly. Then it sees only 5 units, so it cannot see the target. Then the game values.");
+    return r;
+}
+
+static SvResult t_accuracy_go(void)
+{
+    static const float scale[] = { 0.0f, 12.0f, -1.0f, -1.0f };
+    static const float sight[] = { -1.0f, -1.0f, 5.0f, -1.0f };
+    static const char *const text[] = {
+        "Perfect aim: the shooter hits the target almost every time.",
+        "Aim 12 times as noisy: the shots go wide.",
+        "Sight 5 units: the target is 14 units away, so the shooter does not see it and does not shoot.",
+        "The game values are back."
+    };
+    SvResult r = ai ? ai->accuracy(self, duel_a, scale[accuracy_step]) : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        r = ai->sight_range(self, duel_a, sight[accuracy_step]);
+    if (r == SV_OK)
+        say(text[accuracy_step]);
+    accuracy_step = (accuracy_step + 1) % 4;
+    return r;
+}
+
+/* An open route: from the street point nearest to a position, up to max roads, each joined to the next. */
+static uint32_t build_route(SvVector at, SvAiStreetPoint *out, uint32_t max)
+{
+    SvAiStreetPosition near_street = { sizeof near_street };
+    SvAiRoad road = { sizeof road }, next = { sizeof next };
+    SvAiIntersection crossing = { sizeof crossing };
+    uint32_t used = 0, k;
+    if (ai->street_near(self, at, 200.0f, &near_street) != SV_OK)
+        return 0;
+    out[used++] = near_street.point;
+    while (used < max) {
+        SvAiStreetPoint last = out[used - 1], chosen = { 0, 0, 0 };
+        int32_t node;
+        int found = 0, d;
+        road.size = sizeof road;
+        if (ai->road(self, last.road, &road) != SV_OK)
+            break;
+        node = road.ends[last.direction ^ 1];
+        crossing.size = sizeof crossing;
+        if (node < 0 || ai->intersection(self, (uint32_t)node, &crossing) != SV_OK)
+            break;
+        for (k = 0; k < 4 && !found; ++k) {
+            int32_t other = crossing.roads[k];
+            if (other < 0 || (uint32_t)other == last.road)
+                continue;
+            next.size = sizeof next;
+            if (ai->road(self, (uint32_t)other, &next) != SV_OK)
+                continue;
+            for (d = 0; d < 2 && !found; ++d)
+                if (next.ends[d] == node) {
+                    chosen.road = (uint32_t)other;
+                    chosen.direction = d;
+                    chosen.lane = 0;
+                    found = 1;
+                }
+        }
+        if (!found)
+            break;
+        out[used++] = chosen;
+    }
+    return used;
+}
+
+static SvResult t_route_open(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvEntity car = 0, driver_human = 0;
+    SvResult r = ai ? body(&player, &human) : SV_INCOMPATIBLE;
+    if (r == SV_OK)
+        r = change->object_create(self, 0, beside(&human, 14.0f, 1.0f, 0.0f), 0.0f, 1, &car);
+    if (r == SV_OK) {
+        remember(made_objects, &made_object_count, 6, car);
+        r = make_bot(beside(&human, 14.0f, 1.0f, 3.0f), "Driver", &route_driver, &driver_human);
+    }
+    if (r == SV_OK)
+        r = change->vehicle_enter(self, driver_human, car, 0);
+    if (r != SV_OK)
+        return r;
+    last_npc = route_driver;
+    touched |= T_AI;
+    route_open_step = 0;
+    say("A car with a bot driver stands beside you. Stand on a street first. Type /test go: the driver follows up to 3 joined roads and stops at the end. Another go: the same, and then the game drives again. A third go: release.");
+    return SV_OK;
+}
+
+static SvResult t_route_open_go(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvAiStreetPoint route[3];
+    uint32_t used;
+    SvResult r;
+    if (!route_driver)
+        return SV_STATE;
+    if (route_open_step == 2) {
+        r = ai->release(self, route_driver);
+        if (r == SV_OK)
+            say("Released: the bot drives as the game wants.");
+        route_open_step = 0;
+        return r;
+    }
+    r = body(&player, &human);
+    if (r != SV_OK)
+        return r;
+    used = build_route(human.position, route, 3);
+    if (used < 2) {
+        say("No street with two joined roads within 200 units. Walk to a street and try again.");
+        return SV_OK;
+    }
+    r = ai->street_route_open(self, route_driver, route, used, route_open_step == 0 ? SV_ROUTE_STOP : SV_ROUTE_RELEASE);
+    if (r == SV_OK)
+        sayf("The driver follows %u roads. At the end it %s.", used, route_open_step == 0 ? "stops and holds" : "goes back to the game driving");
+    else
+        sayf("street_route_open gave result %d.", (int)r);
+    ++route_open_step;
+    return r;
+}
+
 static const Test tests[] = {
     { "chat_all", "Sends one message to every client.", "The line 'TEST: every player sees this line.' appears in the chat.", t_chat_all, NULL },
     { "chat_private", "Sends a message to you only.", "You see the line. Other players would not.", t_chat_private, NULL },
@@ -2693,6 +2931,11 @@ static const Test tests[] = {
     { "driver_speed", "Makes a car with a bot driver. Type /test go: slow, fast, very fast, then the game speed.", "The car changes speed at each go. It still brakes at crossings and for cars ahead.", t_driver, t_driver_go },
     { "voice_bot", "Makes a bot. Type /test go: it plays a tone as its voice. Another go stops it.", "You hear a tone of two notes from the bot, within a few seconds.", t_voice_bot, t_voice_bot_go },
     { "voice_item", "Puts an item near you. Type /test go: it plays a looping tone. Another go stops it.", "You hear the tone near the item and nothing past 80 units.", t_voice_item, t_voice_item_go },
+    { "voice_route", "Makes a bot that sings a looping tone. Type /test go to block it for you, force it at any distance, then clear the rule.", "You stop hearing the bot, then hear it from far away, then only near.", t_voice_route, t_voice_route_go },
+    { "train_make", "Makes a new train four track pieces before station A. Type /test go to remove it.", "A new train drives to the station and its door opens. Removal takes the three pieces and leaves nothing.", t_train_make, t_train_make_go },
+    { "train_stop", "Finds a train. Type /test go to read where it is, and again to set its wait at a station to 1190 of 1200.", "The numbers fit what you see. A train at a station leaves soon after the second go.", t_train_stop, t_train_stop_go },
+    { "bot_accuracy", "Makes a shooter and a target. Type /test go for perfect aim, very noisy aim, a sight of 5 units, then the game values.", "The shots hit, then miss, then the shooter stops because it sees nothing.", t_accuracy, t_accuracy_go },
+    { "route_open", "Makes a car with a bot driver. Type /test go: it follows an open route and stops at the end. Again: then the game drives. Again: release.", "The car drives the joined roads, stops at the end, and later drives by itself.", t_route_open, t_route_open_go },
     { "train_speed", "Finds a train. Type /test go to stop it, then run it fast, then give it back to the game.", "The train brakes and stops with its door open, then runs fast, then drives as before.", t_train, t_train_go },
     { "admin_arm", "Guides you through /arm with a name and with a number, and /names.", "An Uzi lands in your hand each time. /names lists the weapons.", t_admin_arm, NULL },
     { "admin_car", "Guides you through /car with color, distance, yaw and enter.", "The car has color 3, stands 10 units away, turns 90 degrees, and you can sit in it.", t_admin_car, NULL },
