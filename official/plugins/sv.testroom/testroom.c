@@ -83,7 +83,8 @@ static SvMissionRef mission_ref;
 static int mission_live;
 static struct { uint32_t building; SvShopCatalog old; } saved_shop[32];
 static int saved_shop_count, duel_stage;
-static SvEntity duel_a, duel_b;
+static SvEntity duel_a, duel_b, duel_b_human;
+static int duel_shots, duel_health;
 /* A timed show, driven by the tick event: a scale of sounds, a grid of moving items or a newspaper that changes. */
 enum { ANIM_NONE, ANIM_SCALE, ANIM_GRID, ANIM_FRAMES, ANIM_TOUR, ANIM_OCTAVES, ANIM_ENGINE };
 #define GRID_ITEMS 16
@@ -177,6 +178,24 @@ static uint32_t prop_id(const char *name)
     snprintf(cache[used].name, sizeof cache[used].name, "%s", name);
     cache[used++].id = id;
     return id;
+}
+
+/* The name of an API result and what it means for a test, so a failure says more than a number. */
+static const char *result_text(SvResult r)
+{
+    switch (r) {
+    case SV_INVALID: return "SV_INVALID: the call has a bad value";
+    case SV_STATE: return "SV_STATE: the game is not in the right state for this call";
+    case SV_LIMIT: return "SV_LIMIT: no room, or a limit is reached";
+    case SV_CONFLICT: return "SV_CONFLICT: the call clashes with something that exists";
+    case SV_DENIED: return "SV_DENIED: a rule refuses this call";
+    case SV_NOT_FOUND: return "SV_NOT_FOUND: the thing does not exist";
+    case SV_INCOMPATIBLE: return "SV_INCOMPATIBLE: this server build lacks the feature";
+    case SV_IO: return "SV_IO: a file problem";
+    case SV_DEPENDENCY: return "SV_DEPENDENCY: a needed plugin is missing";
+    case SV_FAILED: return "SV_FAILED: the server could not do it. Check the server log";
+    default: return "unknown result";
+    }
 }
 
 static SvResult set_int(const char *name, SvEntity entity, int32_t value)
@@ -902,6 +921,8 @@ static SvResult SV_CALL on_event(SvOwner owner, const SvEvent *event)
     }
 
     (void)owner;
+    if (duel_a && event->kind == SV_EVENT_SHOT && event->size == sizeof(SvGameEvent) && ((const SvGameEvent *)event)->player == duel_a)
+        ++duel_shots;
     if (notices_on && event->size == sizeof(SvGameEvent)) {
         const SvGameEvent *record = (const SvGameEvent *)event;
         if (event->kind == SV_EVENT_ROUND)
@@ -1195,19 +1216,30 @@ static SvResult make_bot(SvVector at, const char *name, SvEntity *bot, SvEntity 
     return r;
 }
 
-static SvResult arm(SvEntity human, SvVector at)
+/* A gun and a magazine of the given item types. A rounds value above 0 sets the rounds in the magazine. */
+static SvResult arm_with(SvEntity human, SvVector at, int32_t gun_type, int32_t magazine_type, int32_t rounds)
 {
     SvEntity gun = 0, magazine = 0;
-    SvResult r = change->item_create(self, 2, at, &gun);
+    SvResult r = change->item_create(self, gun_type, at, &gun);
     if (r != SV_OK)
         return r;
     remember(made_items, &made_item_count, 8, gun);
-    r = change->item_create(self, 3, at, &magazine);
+    r = change->item_create(self, magazine_type, at, &magazine);
     if (r != SV_OK)
         return r;
     remember(made_items, &made_item_count, 8, magazine);
+    if (rounds > 0) {
+        r = set_int("item.ammo", magazine, rounds);
+        if (r != SV_OK)
+            return r;
+    }
     r = change->item_attach(self, gun, magazine);
     return r == SV_OK ? equip_hand(gun, human) : r;
+}
+
+static SvResult arm(SvEntity human, SvVector at)
+{
+    return arm_with(human, at, 2, 3, 0);
 }
 
 static SvResult t_threats_go(void)
@@ -1300,9 +1332,14 @@ static SvResult t_duel(void)
     if (r == SV_OK)
         r = make_bot(beside(&human, 6.0f, 0.5f, 14.0f), "Target", &duel_b, &b_human);
     if (r == SV_OK)
-        r = arm(a_human, human.position);
+        r = arm_with(a_human, human.position, 6, 7, 1000);
+    if (r == SV_OK)
+        r = set_int("human.health", b_human, 1000);
     if (r != SV_OK)
         return r;
+    duel_b_human = b_human;
+    duel_shots = 0;
+    duel_health = 1000;
     last_npc = duel_a;
     touched |= T_AI;
     duel_stage = 0;
@@ -2177,8 +2214,16 @@ static SvResult t_block_set(void)
         hit.material >= 0)
         block_material = (uint32_t)hit.material;
     r = change->block_set(self, block_area, block_cell[0], block_cell[1], block_cell[2], SV_BLOCK_SOLID, block_material);
-    if (r != SV_OK)
+    if (r == SV_INVALID && block_material != 1) {
+        /* The material that the surface test reports may not be a material of the block table. Try the first one. */
+        sayf("The material %u is not valid for a block. I try material 1.", block_material);
+        block_material = 1;
+        r = change->block_set(self, block_area, block_cell[0], block_cell[1], block_cell[2], SV_BLOCK_SOLID, block_material);
+    }
+    if (r != SV_OK) {
+        sayf("block_set refused area %u, cell %d %d %d, material %u.", block_area, block_cell[0], block_cell[1], block_cell[2], block_material);
         return r;
+    }
     state.size = sizeof state;
     r = game->block(self, block_area, block_cell[0], block_cell[1], block_cell[2], &state);
     if (r != SV_OK || state.word == 0)
@@ -2661,10 +2706,10 @@ static SvResult t_voice_route_go(void)
 
 static SvResult t_train_make(void)
 {
-    SvResult r = change->train_create(self, 70, SV_TRAIN_STATION_A, &made_train);
+    SvResult r = change->train_create(self, 2, SV_TRAIN_STATION_A, &made_train);
     if (r == SV_OK) {
         touched |= T_TRAINMAKE;
-        say("A new train stands on track piece 70, four pieces before station A (piece 74). It drives to the station, stops, and its door opens. Look for it near the station. If another train stands there, they may hit. Type /test go to remove it.");
+        say("A new train stands on track piece 2, where the second train of the game starts. It is far from station A (piece 74). It must drive to the station, stop, and open its door. It may take a minute. If another train stands there, they may hit. Type /test go to remove it.");
     } else if (r == SV_INVALID) {
         say("This map has no train track with 75 pieces.");
     } else if (r == SV_LIMIT) {
@@ -2676,8 +2721,10 @@ static SvResult t_train_make(void)
 static SvResult t_train_make_go(void)
 {
     SvResult r;
-    if (!made_train)
-        return SV_STATE;
+    if (!made_train) {
+        say("The new train is already removed.");
+        return SV_OK;
+    }
     r = change->train_remove(self, made_train);
     if (r == SV_OK) {
         made_train = 0;
@@ -2691,7 +2738,7 @@ static SvResult t_train_stop(void)
     SvResult r = find_train();
     stop_step = 0;
     if (r == SV_OK)
-        say("Found a train. Type /test go: it says where the train is and how long it has waited. Another go: it sets the wait to 1190 of 1200, so a train at a station leaves in 10 ticks.");
+        say("Found the train nearest to you. Type /test go: it brakes and says where it is and how long it has waited. Another go: it sets the wait to 1190 of 1200 and releases it, so a train at a station leaves in 10 ticks.");
     return r;
 }
 
@@ -2709,11 +2756,17 @@ static SvResult t_train_stop_go(void)
     if (r != SV_OK)
         return r;
     if (stop_step == 0) {
-        sayf("The train drives to track piece %d and stands on piece %d. It has waited %d of 1200 ticks.", (int)target.i, (int)last.i, (int)stop.i);
+        r = change->train_speed(self, train_ref, 0.0f);
+        if (r == SV_OK) {
+            touched |= T_TRAIN;
+            sayf("The train brakes now. It drives to track piece %d and stands on piece %d. It has waited %d of 1200 ticks. Look at it: the wait grows only while it stands near the station.", (int)target.i, (int)last.i, (int)stop.i);
+        }
     } else {
         r = set_int("train.stop_ticks", train_ref, 1190);
         if (r == SV_OK)
-            sayf("The wait is now 1190 (it was %d). A train at a station leaves very soon. A train on the way does not change.", (int)stop.i);
+            r = change->train_speed(self, train_ref, -1.0f);
+        if (r == SV_OK)
+            sayf("The wait is now 1190 (it was %d) and the game drives the train again. A train that stands at a station leaves in about 10 ticks. A train on the way does not change.", (int)stop.i);
     }
     stop_step ^= 1;
     return r;
@@ -2728,8 +2781,21 @@ static SvResult t_accuracy(void)
     return r;
 }
 
+/* Says how many shots the shooter fired and how much health the target lost since the last go. Then it heals the target. */
+static void accuracy_report(const char *stage)
+{
+    SvValue health = { 0 };
+    if (duel_b_human && props->get(self, prop_id("human.health"), duel_b_human, 0, &health) == SV_OK) {
+        sayf("Result of %s: the shooter fired %d shots, and the target lost %d health.", stage, duel_shots, duel_health - (int)health.i);
+        set_int("human.health", duel_b_human, 1000);
+    }
+    duel_shots = 0;
+    duel_health = 1000;
+}
+
 static SvResult t_accuracy_go(void)
 {
+    static const char *const names[] = { "the game values", "perfect aim", "noisy aim", "a sight of 5 units" };
     static const float scale[] = { 0.0f, 12.0f, -1.0f, -1.0f };
     static const float sight[] = { -1.0f, -1.0f, 5.0f, -1.0f };
     static const char *const text[] = {
@@ -2738,7 +2804,9 @@ static SvResult t_accuracy_go(void)
         "Sight 5 units: the target is 14 units away, so the shooter does not see it and does not shoot.",
         "The game values are back."
     };
-    SvResult r = ai ? ai->accuracy(self, duel_a, scale[accuracy_step]) : SV_INCOMPATIBLE;
+    SvResult r;
+    accuracy_report(names[accuracy_step]);
+    r = ai ? ai->accuracy(self, duel_a, scale[accuracy_step]) : SV_INCOMPATIBLE;
     if (r == SV_OK)
         r = ai->sight_range(self, duel_a, sight[accuracy_step]);
     if (r == SV_OK)
@@ -2941,9 +3009,9 @@ static const Test tests[] = {
     { "voice_bot", "Makes a bot. Type /test go: it plays a tone as its voice. Another go stops it.", "You hear a tone of two notes from the bot, within a few seconds.", t_voice_bot, t_voice_bot_go },
     { "voice_item", "Puts an item near you. Type /test go: it plays a looping tone. Another go stops it.", "You hear the tone near the item and nothing past 80 units.", t_voice_item, t_voice_item_go },
     { "voice_route", "Makes a bot that sings a looping tone. Type /test go to block it for you, force it at any distance, then clear the rule.", "You stop hearing the bot, then hear it from far away, then only near.", t_voice_route, t_voice_route_go },
-    { "train_make", "Makes a new train four track pieces before station A. Type /test go to remove it.", "A new train drives to the station and its door opens. Removal takes the three pieces and leaves nothing.", t_train_make, t_train_make_go },
+    { "train_make", "Makes a new train at the start of the track, far from station A. Type /test go to remove it.", "A new train drives to the station and its door opens. Removal takes the three pieces and leaves nothing.", t_train_make, t_train_make_go },
     { "train_stop", "Finds a train. Type /test go to read where it is, and again to set its wait at a station to 1190 of 1200.", "The numbers fit what you see. A train at a station leaves soon after the second go.", t_train_stop, t_train_stop_go },
-    { "bot_accuracy", "Makes a shooter and a target. Type /test go for perfect aim, very noisy aim, a sight of 5 units, then the game values.", "The shots hit, then miss, then the shooter stops because it sees nothing.", t_accuracy, t_accuracy_go },
+    { "bot_accuracy", "Makes a shooter with an MP5 and 1000 rounds and a target. Each go says the shots and the health lost in the last stage. Stages: perfect aim, very noisy aim, a sight of 5 units, the game values.", "The shots hit, then miss, then the shooter stops because it sees nothing.", t_accuracy, t_accuracy_go },
     { "route_open", "Makes a car with a bot driver. Type /test go: it follows an open route and stops at the end. Again: then the game drives. Again: release.", "The car drives the joined roads, stops at the end, and later drives by itself.", t_route_open, t_route_open_go },
     { "train_speed", "Finds a train. Type /test go to stop it, then run it fast, then give it back to the game.", "The train brakes and stops with its door open, then runs fast, then drives as before.", t_train, t_train_go },
     { "admin_arm", "Guides you through /arm with a name and with a number, and /names.", "An Uzi lands in your hand each time. /names lists the weapons.", t_admin_arm, NULL },
@@ -3012,7 +3080,7 @@ static void start_test(int number)
     sayf("Expect: %s", test->expect);
     r = test->run();
     if (r != SV_OK) {
-        sayf("The API answered error %d, so this test fails.", (int)r);
+        sayf("The API answered error %d (%s) while it set the test up, so this test fails.", (int)r, result_text(r));
         mark(FAIL, r);
         next_test();
         return;
@@ -3149,7 +3217,7 @@ static SvResult SV_CALL test_command(SvOwner owner, uint64_t actor, const char *
         {
             SvResult r = tests[current - 1].go();
             if (r != SV_OK) {
-                sayf("The API answered error %d, so this test fails.", (int)r);
+                sayf("The API answered error %d (%s) at a go, so this test fails.", (int)r, result_text(r));
                 mark(FAIL, r);
                 next_test();
             }
