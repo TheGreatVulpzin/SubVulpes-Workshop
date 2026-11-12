@@ -2147,8 +2147,41 @@ static SvResult t_possess(void)
         return r;
     touched |= T_AI;
     r = ai->possess(self, player.entity, last_npc);
+    if (r == SV_OK) {
+        player.size = sizeof player;
+        human.size = sizeof human;
+        if (body(&player, &human) == SV_OK)
+            sayf("You now own the body of the bot. Your team is %d and the team of the body is %d: the body takes your team. Type /test go to get your body back.", (int)player.team, (int)human.team);
+        else
+            say("You now own the body of the bot. Type /test go to get your body back.");
+    }
+    return r;
+}
+
+/* The same swap, but the body keeps the team of the bot. */
+static SvResult t_possess_keep(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvResult r = ai ? t_npc() : SV_INCOMPATIBLE;
     if (r == SV_OK)
-        say("You now own the body of the bot. Type /test stop to get yours back.");
+        r = body(&player, &human);
+    if (r != SV_OK)
+        return r;
+    if (ai->size < offsetof(SvGameAi, possess_ex) + sizeof ai->possess_ex) {
+        say("This server has no possess_ex. Update the server.");
+        return SV_INCOMPATIBLE;
+    }
+    touched |= T_AI;
+    r = ai->possess_ex(self, player.entity, last_npc, SV_POSSESS_KEEP_TEAM);
+    if (r == SV_OK) {
+        player.size = sizeof player;
+        human.size = sizeof human;
+        if (body(&player, &human) == SV_OK)
+            sayf("You now own the body of the bot. Your team is %d and the team of the body is %d: the body keeps its team. Type /test go to get your body back.", (int)player.team, (int)human.team);
+        else
+            say("You now own the body of the bot. Type /test go to get your body back.");
+    }
     return r;
 }
 
@@ -2465,7 +2498,7 @@ static SvResult t_key_go(void)
 static SvResult t_input_lock(void)
 {
     lock_on = 0;
-    say("Type /test go to lock your body and your view. Another go frees you. Say no if you can still move.");
+    say("Type /test go to lock your body and your view. Another go frees you. Say no only if your body can still move. Your camera may still turn on your screen: the client does that.");
     return SV_OK;
 }
 
@@ -2475,7 +2508,7 @@ static SvResult t_input_lock_go(void)
     if (r == SV_OK) {
         touched |= T_LOCK;
         lock_on ^= 1;
-        say(lock_on ? "You are locked. Try to walk, jump and turn." : "You are free.");
+        say(lock_on ? "You are locked. Try to walk and jump: the body must stay. The camera may still turn." : "You are free.");
     }
     return r;
 }
@@ -3003,7 +3036,7 @@ static const Test tests[] = {
     { "street_list", "Lists the free street positions within 60 units of you.", "The count and the nearest position show. Stand near a street.", t_street_list, NULL },
     { "vehicle_color", "Makes a car. Type /test go to change its color value.", "The server reports the value. Say whether the car changes color on your screen.", t_color, t_color_go },
     { "vehicle_key", "Puts you in a car. Type /test go to take the key away.", "The server reports key_away. The engine should stop.", t_key, t_key_go },
-    { "input_lock", "Type /test go to lock your body and your view.", "You cannot walk, jump or turn until the next go.", t_input_lock, t_input_lock_go },
+    { "input_lock", "Type /test go to lock your body and your view.", "You cannot walk, jump or shoot until the next go. Known: your own camera still turns on your screen, because the client moves it. Say no only if the body moves.", t_input_lock, t_input_lock_go },
     { "world_clock", "Reads the world clock. Type /test go to move it 18000 ahead.", "The clock changes and the sky may change. The next test puts it back.", t_clock, t_clock_go },
     { "driver_speed", "Makes a car with a bot driver. Type /test go: slow, fast, very fast, then the game speed.", "The car changes speed at each go. It still brakes at crossings and for cars ahead.", t_driver, t_driver_go },
     { "voice_bot", "Makes a bot. Type /test go: it plays a tone as its voice. Another go stops it.", "You hear a tone of two notes from the bot, within a few seconds.", t_voice_bot, t_voice_bot_go },
@@ -3016,6 +3049,7 @@ static const Test tests[] = {
     { "train_speed", "Finds a train. Type /test go to stop it, then run it fast, then give it back to the game.", "The train brakes and stops with its door open, then runs fast, then drives as before.", t_train, t_train_go },
     { "admin_arm", "Guides you through /arm with a name and with a number, and /names.", "An Uzi lands in your hand each time. /names lists the weapons.", t_admin_arm, NULL },
     { "admin_car", "Guides you through /car with color, distance, yaw and enter.", "The car has color 3, stands 10 units away, turns 90 degrees, and you can sit in it.", t_admin_car, NULL },
+    { "possess_keep", "Makes a bot and gives you its body, and the body keeps the team of the bot. Type /test go to give the body back.", "You control the bot. The message shows your team and the team of the body. After a go you have your own body again.", t_possess_keep, t_possess_go },
 };
 
 /* ------------------------------------------------------------ flow */
