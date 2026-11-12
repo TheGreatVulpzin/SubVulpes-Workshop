@@ -2239,9 +2239,8 @@ static SvResult t_chase(void)
         return r;
     last_npc = driver;
     touched |= T_AI;
-    r = ai->target(self, driver, player.human);
-    if (r == SV_OK)
-        r = ai->chase_mode(self, driver, 1);
+    /* A seated driver takes no target: ai->target answers SV_CONFLICT. Chase mode picks the target itself. */
+    r = ai->chase_mode(self, driver, 1);
     if (r == SV_OK)
         say("The bot drives a car and chases you. Type /test go to switch chase mode off.");
     return r;
@@ -2465,26 +2464,36 @@ static SvResult t_clock_go(void)
     return r;
 }
 
+/* Picks the locomotive that is nearest to you, so the train that you look at is the one that the test changes. */
 static SvResult find_train(void)
 {
     SvEntity page[64];
     SvObjectState object = { sizeof object };
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
     uint32_t cursor = 0, count, next, i;
+    double best = 0.0, dx, dz;
+    int have_body = body(&player, &human) == SV_OK, found = 0;
     while (cursor < 1024) {
         if (game->entities(self, SV_ENTITY_OBJECT, cursor, page, 64, &count, &next) != SV_OK)
             return SV_FAILED;
         for (i = 0; i < count; ++i) {
             object.size = sizeof object;
             if (game->object(self, page[i], &object) == SV_OK && object.type == 12) {
-                train_ref = page[i];
-                return SV_OK;
+                dx = have_body ? object.position.x - human.position.x : 0.0;
+                dz = have_body ? object.position.z - human.position.z : 0.0;
+                if (!found || dx * dx + dz * dz < best) {
+                    best = dx * dx + dz * dz;
+                    train_ref = page[i];
+                    found = 1;
+                }
             }
         }
         if (next <= cursor)
             break;
         cursor = next;
     }
-    return SV_NOT_FOUND;
+    return found ? SV_OK : SV_NOT_FOUND;
 }
 
 static SvResult t_train(void)
