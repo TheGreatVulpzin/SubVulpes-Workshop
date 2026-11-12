@@ -2146,7 +2146,7 @@ static SvResult t_possess(void)
     if (r != SV_OK)
         return r;
     touched |= T_AI;
-    r = ai->possess(self, player.entity, last_npc);
+    r = ai->possess(self, player.entity, last_npc, 0);
     if (r == SV_OK) {
         player.size = sizeof player;
         human.size = sizeof human;
@@ -2168,12 +2168,8 @@ static SvResult t_possess_keep(void)
         r = body(&player, &human);
     if (r != SV_OK)
         return r;
-    if (ai->size < offsetof(SvGameAi, possess_ex) + sizeof ai->possess_ex) {
-        say("This server has no possess_ex. Update the server.");
-        return SV_INCOMPATIBLE;
-    }
     touched |= T_AI;
-    r = ai->possess_ex(self, player.entity, last_npc, SV_POSSESS_KEEP_TEAM);
+    r = ai->possess(self, player.entity, last_npc, SV_POSSESS_KEEP_TEAM);
     if (r == SV_OK) {
         player.size = sizeof player;
         human.size = sizeof human;
