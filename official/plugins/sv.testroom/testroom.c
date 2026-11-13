@@ -82,6 +82,8 @@ static float saved_price;
 static SvMissionRef mission_ref;
 static int mission_live;
 static struct { uint32_t building; SvShopCatalog old; } saved_shop[32];
+#define CHASE_TIMER 0x63687365u
+static void chase_ready(void);
 static int saved_shop_count, duel_stage;
 static SvEntity duel_a, duel_b, duel_b_human;
 static int duel_shots, duel_health;
@@ -917,6 +919,8 @@ static SvResult SV_CALL on_event(SvOwner owner, const SvEvent *event)
             return SV_INVALID;
         if (timer->id == 0x74696d65u)
             say("Timer ran after 60 ticks.");
+        else if (timer->id == CHASE_TIMER)
+            chase_ready();
         return SV_OK;
     }
 
@@ -2295,7 +2299,11 @@ static SvResult t_admin_car(void)
     return SV_OK;
 }
 
-static SvResult t_chase(void)
+/* The kind says what the timer does when the driver sits: 1 chase on, 2 chase off and the effects test, 3 nothing. The game puts the driver in the
+ * seat on the next tick, so a call that needs a seated driver (chase_mode, chase_effects, driver_speed) waits for the timer. */
+static int chase_kind;
+
+static SvResult chase_setup(int kind)
 {
     SvPlayerState player = { sizeof player };
     SvHumanState human = { sizeof human };
@@ -2313,11 +2321,39 @@ static SvResult t_chase(void)
         return r;
     last_npc = driver;
     touched |= T_AI;
-    /* A seated driver takes no target: ai->target answers SV_CONFLICT. Chase mode picks the target itself. */
-    r = ai->chase_mode(self, driver, 1);
+    chase_kind = kind;
+    r = host->after(self, 8, CHASE_TIMER);
     if (r == SV_OK)
-        say("The bot drives a car and chases you. Type /test go to switch chase mode off.");
+        say("The bot sits in the car. Wait one second.");
     return r;
+}
+
+static SvResult t_chase(void)
+{
+    return chase_setup(1);
+}
+
+/* Runs 8 ticks after the setup, when the driver sits in the seat. */
+static void chase_ready(void)
+{
+    SvResult r = SV_OK;
+    if (!last_npc || !ai)
+        return;
+    if (chase_kind == 1) {
+        r = ai->chase_mode(self, last_npc, 1);
+        if (r == SV_OK)
+            say("The bot drives a car and chases you. Type /test go to switch chase mode off.");
+    } else if (chase_kind == 2) {
+        r = ai->chase_mode(self, last_npc, 1);
+        if (r == SV_OK)
+            r = ai->chase_effects(self, last_npc, 0);
+        if (r == SV_OK)
+            say("A car with a bot driver stands beside you. Its chase is off. Type /test go for each effect.");
+    } else if (chase_kind == 3) {
+        say("A car with a bot driver stands beside you. Type /test go: slow, then fast, then very fast, then the game speed.");
+    }
+    if (r != SV_OK)
+        sayf("The driver is not ready: error %d (%s).", (int)r, result_text(r));
 }
 
 static SvResult t_chase_go(void)
@@ -2344,12 +2380,8 @@ static SvResult t_possess_go(void)
 
 static SvResult t_effects(void)
 {
-    SvResult r = ai ? t_chase() : SV_INCOMPATIBLE;
-    if (r == SV_OK)
-        r = ai->chase_effects(self, last_npc, 0);
+    SvResult r = ai ? chase_setup(2) : SV_INCOMPATIBLE;
     effects_step = 0;
-    if (r == SV_OK)
-        say("A car with a bot driver stands beside you. Its chase is off. Type /test go for each effect.");
     return r;
 }
 
@@ -2622,10 +2654,8 @@ static int driver_step;
 
 static SvResult t_driver(void)
 {
-    SvResult r = ai ? t_chase() : SV_INCOMPATIBLE;
+    SvResult r = ai ? chase_setup(3) : SV_INCOMPATIBLE;
     driver_step = 0;
-    if (r == SV_OK)
-        say("A car with a bot driver stands beside you. Type /test go: slow, then fast, then very fast, then the game speed.");
     return r;
 }
 
@@ -2682,20 +2712,25 @@ static SvResult t_voice_item(void)
     SvResult r = body(&player, &human);
     voice_step = 0;
     if (r == SV_OK)
-        r = change->item_create(self, 12, beside(&human, 30.0f, 0.5f, 0.0f), &item);
+        r = change->item_create(self, 12, beside(&human, 12.0f, 0.5f, 0.0f), &item);
     if (r != SV_OK)
         return r;
     remember(made_items, &made_item_count, 24, item);
     voice_source = item;
-    say("An item lies 30 units from you. Type /test go: it plays a looping tone. Walk away: past 80 units you hear nothing. Another go stops it.");
+    say("An item lies 12 units from you. Type /test go: it plays a looping tone. Walk away: past 80 units you hear nothing. Another go stops it.");
     return SV_OK;
 }
 
 static SvResult t_voice_item_go(void)
 {
     SvResult r;
+    SvItemState seen = { sizeof seen };
     if (!voice_source)
         return SV_STATE;
+    if (voice_step == 0 && game->item(self, voice_source, &seen) != SV_OK) {
+        say("The item is gone: the game removed it before the go. Type /test again to make a new one.");
+        return SV_NOT_FOUND;
+    }
     if (voice_step == 0) {
         r = change->voice_play(self, voice_source, tone, (uint32_t)make_tone(3), SV_VOICE_LOOP, 80.0f, 0);
         if (r == SV_OK) {
