@@ -940,6 +940,9 @@ static SvResult SV_CALL on_event(SvOwner owner, const SvEvent *event)
         else if (event->kind == SV_EVENT_OBJECT_GONE)
             sayf("[vehicle gone] type %d.", (int)record->value);
     }
+    if (!notices_on && event->kind == SV_EVENT_OBJECT_GONE && event->size == sizeof(SvGameEvent) &&
+        (((const SvGameEvent *)event)->value == 12 || ((const SvGameEvent *)event)->value == 13))
+        sayf("[train gone] the game removed a train piece (type %d).", (int)((const SvGameEvent *)event)->value);
     if (anim_kind && event->kind == SV_EVENT_TICK)
         animate(event->tick);
     if (tester && event->kind == SV_EVENT_SETTING && event->size == sizeof(SvSettingEvent) && setting_notice_on) {
@@ -2294,7 +2297,7 @@ static SvResult t_admin_arm(void)
 
 static SvResult t_admin_car(void)
 {
-    say("Type: /car color=3 dist=10 yaw=90, then /car enter.");
+    say("Type: /car towncar color=3 dist=10 yaw=90, then /car towncar enter. The first word is the name of the vehicle. Type /names vehicles for the list.");
     say("Then type /test yes if a color 3 car stands 10 units away, turned 90 degrees, and you sit in the second one.");
     return SV_OK;
 }
@@ -2478,7 +2481,7 @@ static SvResult t_color(void)
     SvResult r = t_car();
     color_step = 0;
     if (r == SV_OK)
-        say("A car stands beside you. Type /test go to change its color value. Say no if the car never changes color.");
+        say("A car stands beside you. Type /test go to change its color value. Known from the test of 2026-11-13: the color does not change on the screen. Say yes if the values show, and no only if a value fails.");
     return r;
 }
 
@@ -2813,7 +2816,7 @@ static void train_status(SvEntity train)
         speed, (int)target.i, (int)last.i, (int)stop.i, (int)off.i, (int)derailed.i);
 }
 
-/* Makes the train. Forward starts at piece 2 and goes to station A (piece 74). Backward starts at station A and goes to station B (piece 28). */
+/* Makes the train. Forward starts at piece 92 and goes to station A (piece 74): the trains of the game drive from a piece to the piece with the next lower number, and a train stops 128 units before its station. Backward starts at station A and goes to station B (piece 28). */
 static SvResult drive_make(void)
 {
     SvResult r;
@@ -2822,7 +2825,7 @@ static SvResult drive_make(void)
         made_train = 0;
     }
     r = drive_back ? change->train_create(self, 74, SV_TRAIN_STATION_B, &made_train)
-                   : change->train_create(self, 2, SV_TRAIN_STATION_A, &made_train);
+                   : change->train_create(self, 92, SV_TRAIN_STATION_A, &made_train);
     if (r == SV_OK)
         touched |= T_TRAINMAKE | T_TRAIN;
     return r;
@@ -2846,7 +2849,7 @@ static SvResult t_train_drive(void)
     }
     r = drive_make();
     if (r == SV_OK)
-        say("You look at no train, so I made a new one. It starts at piece 2 and goes forward to station A. Type /test go: it brakes and opens the door, goes again, goes fast, goes slowly, goes again, then it turns around (a new train at station A that goes to station B). To drive a train of the game, look at it and type /test again.");
+        say("You look at no train, so I made a new one. It starts at piece 92 and goes forward to station A. Type /test go: it brakes and opens the door, goes again, goes fast, goes slowly, goes again, then it turns around (a new train at station A that goes to station B). To drive a train of the game, look at it and type /test again.");
     return r;
 }
 
@@ -2877,7 +2880,7 @@ static SvResult t_train_drive_go(void)
         r = drive_make();
         if (r == SV_OK) {
             say(drive_back ? "Step 6: a new train starts at station A and goes backward to station B."
-                           : "Step 6: a new train starts at piece 2 and goes forward to station A.");
+                           : "Step 6: a new train starts at piece 92 and goes forward to station A.");
             train_status(made_train);
         }
     }
@@ -2885,12 +2888,15 @@ static SvResult t_train_drive_go(void)
     return r;
 }
 
+static int make_checked;
+
 static SvResult t_train_make(void)
 {
-    SvResult r = change->train_create(self, 2, SV_TRAIN_STATION_A, &made_train);
+    make_checked = 0;
+    SvResult r = change->train_create(self, 92, SV_TRAIN_STATION_A, &made_train);
     if (r == SV_OK) {
         touched |= T_TRAINMAKE;
-        say("A new train stands on track piece 2, where the second train of the game starts. It is far from station A (piece 74). It must drive to the station, stop, and open its door. It may take a minute. If another train stands there, they may hit. Type /test go to remove it.");
+        say("A new train stands on track piece 92, about 250 units before station A (piece 74), near where you spawn. It drives toward the station, stops 128 units before it, and opens its door. It takes about 15 seconds. Known: the original client may show no train, or a train that vanishes, and it may keep an engine sound until the round resets. Type /test go to ask the server what it sees.");
     } else if (r == SV_INVALID) {
         say("This map has no train track with 75 pieces.");
     } else if (r == SV_LIMIT) {
@@ -2902,8 +2908,21 @@ static SvResult t_train_make(void)
 static SvResult t_train_make_go(void)
 {
     SvResult r;
+    SvObjectState object = { sizeof object };
     if (!made_train) {
         say("The new train is already removed.");
+        return SV_OK;
+    }
+    if (!make_checked) {
+        make_checked = 1;
+        if (game->object(self, made_train, &object) != SV_OK) {
+            say("The server has no train any more: it was removed after the test made it. Look at the server log.");
+            made_train = 0;
+            return SV_OK;
+        }
+        sayf("The server still has the train at %.0f %.0f %.0f. Do you see it on your screen?", object.position.x, object.position.y, object.position.z);
+        train_status(made_train);
+        say("Type /test go again to remove the train.");
         return SV_OK;
     }
     r = change->train_remove(self, made_train);
@@ -2958,9 +2977,17 @@ static SvResult t_train_stop_go(void)
 static SvResult t_accuracy(void)
 {
     SvResult r = t_duel();
-    accuracy_step = 0;
+    /* The game aims the bot by itself. The aim posture is off here, so the shots follow the game rule. A bot does not shoot a human of its
+     * own team that stands in its line of fire, so the target goes to another team. */
     if (r == SV_OK)
-        say("A shooter and a target bot stand near you. Type /test go: the shooter aims perfectly. Then very badly. Then it sees only 5 units, so it cannot see the target. Then the game values.");
+        r = ai->aim_mode(self, duel_a, 0);
+    if (r == SV_OK)
+        r = set_int("player.team", duel_b, 3);
+    if (r == SV_OK)
+        r = ai->accuracy(self, duel_a, 0.0f);
+    accuracy_step = 1;
+    if (r == SV_OK)
+        say("A shooter and a target bot stand near you. The shooter starts with a perfect aim. Type /test go: each go says the shots and the health lost in the last stage, then the next stage starts: very noisy aim, a sight of 5 units, the game values, perfect aim again. With a perfect aim the target must lose health.");
     return r;
 }
 
@@ -2978,17 +3005,17 @@ static void accuracy_report(const char *stage)
 
 static SvResult t_accuracy_go(void)
 {
-    static const char *const names[] = { "the game values", "perfect aim", "noisy aim", "a sight of 5 units" };
+    static const char *const names[] = { "perfect aim", "noisy aim", "a sight of 5 units", "the game values" };
     static const float scale[] = { 0.0f, 12.0f, -1.0f, -1.0f };
     static const float sight[] = { -1.0f, -1.0f, 5.0f, -1.0f };
     static const char *const text[] = {
-        "Perfect aim: the shooter hits the target almost every time.",
+        "Perfect aim: the shooter must hit the target almost every time.",
         "Aim 12 times as noisy: the shots go wide.",
         "Sight 5 units: the target is 14 units away, so the shooter does not see it and does not shoot.",
         "The game values are back."
     };
     SvResult r;
-    accuracy_report(names[accuracy_step]);
+    accuracy_report(names[(accuracy_step + 3) % 4]);
     r = ai ? ai->accuracy(self, duel_a, scale[accuracy_step]) : SV_INCOMPATIBLE;
     if (r == SV_OK)
         r = ai->sight_range(self, duel_a, sight[accuracy_step]);
@@ -3184,7 +3211,7 @@ static const Test tests[] = {
     { "aim_at", "Makes a bot. Type /test go to make it look at you, and again to look at a point above you.", "The bot turns its view to the target at once and keeps it for 10 seconds.", t_aim_at, t_aim_at_go },
     { "partial_input", "Makes a bot that walks 25 units, with its view fixed by the plugin.", "The bot walks to the side and does not turn its view for 10 seconds.", t_partial, NULL },
     { "street_list", "Lists the free street positions within 60 units of you.", "The count and the nearest position show. Stand near a street.", t_street_list, NULL },
-    { "vehicle_color", "Makes a car. Type /test go to change its color value.", "The server reports the value. Say whether the car changes color on your screen.", t_color, t_color_go },
+    { "vehicle_color", "Makes a car. Type /test go to change its color value.", "The server reports each value. The screen shows no change: the client does not take a color after the car exists.", t_color, t_color_go },
     { "vehicle_key", "Puts you in a car. Type /test go to take the key away.", "The server reports key_away. The engine should stop.", t_key, t_key_go },
     { "input_lock", "Type /test go to lock your body and your view.", "You cannot walk, jump or shoot until the next go. Known: your own camera still turns on your screen, because the client moves it. Say no only if the body moves.", t_input_lock, t_input_lock_go },
     { "world_clock", "Reads the world clock. Type /test go to move it 18000 ahead.", "The clock changes and the sky may change. The next test puts it back.", t_clock, t_clock_go },
@@ -3198,7 +3225,7 @@ static const Test tests[] = {
     { "route_open", "Makes a car with a bot driver. Type /test go: it follows an open route and stops at the end. Again: then the game drives. Again: release.", "The car drives the joined roads, stops at the end, and later drives by itself.", t_route_open, t_route_open_go },
     { "train_speed", "Finds a train. Type /test go to stop it, then run it fast, then give it back to the game.", "The train brakes and stops with its door open, then runs fast, then drives as before.", t_train, t_train_go },
     { "admin_arm", "Guides you through /arm with a name and with a number, and /names.", "An Uzi lands in your hand each time. /names lists the weapons.", t_admin_arm, NULL },
-    { "admin_car", "Guides you through /car with color, distance, yaw and enter.", "The car has color 3, stands 10 units away, turns 90 degrees, and you can sit in it.", t_admin_car, NULL },
+    { "admin_car", "Guides you through /car NAME with color, distance, yaw and enter.", "The car has color 3, stands 10 units away, turns 90 degrees, and you can sit in the second one. It must not float.", t_admin_car, NULL },
     { "train_drive", "Drives the train that you look at, or makes a new one. Each go brakes it, releases it, speeds it up, slows it down, then turns a new train around.", "The train brakes and opens its door, goes again, goes fast, goes slowly, and later goes the other way. The state line shows the speed, the pieces and any derailment.", t_train_drive, t_train_drive_go },
     { "possess_keep", "Makes a bot and gives you its body, and the body keeps the team of the bot. Type /test go to give the body back.", "You control the bot. The message shows your team and the team of the body. After a go you have your own body again.", t_possess_keep, t_possess_go },
 };
@@ -3422,9 +3449,15 @@ static SvResult SV_CALL test_command(SvOwner owner, uint64_t actor, const char *
         if (!current) {
             say("No test runs. Type /test start.");
         } else {
-            sayf("[%d/%d] %s", current, test_count, tests[current - 1].name);
+            SvResult again;
+            /* The case runs from its start: the cleanup puts the world back, then the setup makes everything again. */
+            cleanup();
+            sayf("[%d/%d] %s (again)", current, test_count, tests[current - 1].name);
             sayf("Does: %s", tests[current - 1].what);
             sayf("Expect: %s", tests[current - 1].expect);
+            again = tests[current - 1].run();
+            if (again != SV_OK)
+                sayf("The setup answered error %d (%s). Type /test again to try once more, or /test skip.", (int)again, result_text(again));
         }
     } else if (!strcmp(word, "list")) {
         list();

@@ -413,6 +413,8 @@ static SvResult vehicle_command(SvEntity actor, const Arguments *args)
     result = target(actor, who, &player);
     if (result == SV_OK) result = body(&player, &human);
     if (result == SV_OK) result = ahead(&player, (float)distance, &position);
+    /* ahead gives the height of the head. A vehicle that starts there falls to the ground, so it starts 1 unit above the body. */
+    if (result == SV_OK) position.y = human.position.y + 1.0f;
     if (result == SV_OK)
         result = api.write->object_create(api.owner, (uint32_t)type, position, human.axis + (float)yaw * 0.017453292f, color, &object);
     if (result != SV_OK) return result;
