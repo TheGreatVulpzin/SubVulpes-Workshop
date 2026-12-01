@@ -72,6 +72,9 @@ static SvEntity made_objects[6], made_players[4], made_items[24];
 static int made_object_count, made_player_count, made_item_count;
 static uint32_t sound_next;
 static SvEntity last_magazine, last_car, last_npc, last_npc_human, last_gun;
+/* State of the tests of N78 (shared acquisition), N79 (arm pose) and N80 (run mode and walk scale). */
+static int acq_step, arm_step, arm_on, run_step, run_on;
+static SvMissionRef acq_ref;
 static float saved_speed, saved_bullet_mass;
 static unsigned name_step;
 static int chat_prefix_on, notices_on, phone_claim_on, setting_notice_on;
@@ -288,6 +291,12 @@ static void undo_services(void)
     }
     if ((touched & T_MISSION) && mission_live && mission)
         mission->cancel(self, &mission_ref);
+    if (arm_on)
+        set_int("human.arm_pose", last_npc_human, 0);
+    arm_on = 0;
+    if (run_on)
+        set_float("human.walk_scale", last_npc_human, 1.0f);
+    run_on = 0;
     if ((touched & T_SHOP) && shop)
         for (i = 0; i < saved_shop_count; ++i) {
             SvShopCatalogWrite write = { sizeof write };
@@ -2481,7 +2490,7 @@ static SvResult t_color(void)
     SvResult r = t_car();
     color_step = 0;
     if (r == SV_OK)
-        say("A car stands beside you. Type /test go to change its color value. Known from the test of 2026-11-13: the color does not change on the screen. Say yes if the values show, and no only if a value fails.");
+        say("A car stands beside you. Type /test go to change its color value. The server sends the creation event again for each value, so the car must change color on your screen. Say yes if it does, and no if it does not.");
     return r;
 }
 
@@ -3124,6 +3133,161 @@ static SvResult t_route_open_go(void)
     return r;
 }
 
+/* N78: one acquisition for teams 0 and 1. Counts the teams that hold a slot of the scenario. */
+static uint32_t acq_teams(void)
+{
+    uint32_t team, i, count = 0;
+    for (team = 0; team < SV_MISSION_TEAMS; ++team) {
+        SvMissionSlots slots = { sizeof slots };
+        if (mission->slots(self, team, &slots) != SV_OK)
+            continue;
+        for (i = 0; i < SV_MISSION_SLOTS; ++i)
+            if (slots.slots[i].active && slots.slots[i].reference.scenario == acq_ref.scenario) {
+                ++count;
+                break;
+            }
+    }
+    return count;
+}
+
+static SvResult t_acq(void)
+{
+    SvResult r = mission ? mission->acquisition(self, 0, 3u, &acq_ref) : SV_INCOMPATIBLE;
+    acq_step = 0;
+    if (r == SV_OK) {
+        mission_ref = acq_ref;
+        mission_live = 1;
+        touched |= T_MISSION;
+        sayf("An acquisition of guards in a building started for teams 0 and 1. %u teams hold its slot. Look at the mission list of both teams. Type /test go.", acq_teams());
+    }
+    return r;
+}
+
+static SvResult t_acq_go(void)
+{
+    SvResult r = SV_OK;
+    uint32_t teams = acq_teams();
+    if (!mission_live)
+        return SV_STATE;
+    if (acq_step == 0) {
+        sayf("%u teams hold the slot of the scenario. Two are wanted. Type /test go to cancel the slot of the first team.", teams);
+        r = teams == 2 ? SV_OK : SV_FAILED;
+    } else {
+        r = mission->cancel(self, &acq_ref);
+        mission_live = 0;
+        sayf("Cancel gave result %d. %u teams hold the slot now. Say yes if the mission left both lists, and no if the slot of the other team stayed.", (int)r, acq_teams());
+    }
+    ++acq_step;
+    return r;
+}
+
+/* N79: the arms of a bot follow the targets of the plugin. The frame is the chest, from the shoulder. */
+static SvResult set_arms(int32_t mask, SvVector first, SvVector second)
+{
+    SvValue v;
+    SvResult r;
+    v.v = first;
+    r = props->set(self, prop_id("human.arm_target"), last_npc_human, 0, v);
+    if (r == SV_OK) {
+        v.v = second;
+        r = props->set(self, prop_id("human.arm_target"), last_npc_human, 1, v);
+    }
+    if (r == SV_OK)
+        r = set_int("human.arm_pose", last_npc_human, mask);
+    arm_on = r == SV_OK && mask != 0;
+    return r;
+}
+
+static SvResult t_arm(void)
+{
+    SvVector guard_a = { 0.15f, 0.1f, -0.3f }, guard_b = { -0.15f, 0.1f, -0.3f };
+    SvResult r = t_npc();
+    arm_step = 0;
+    if (r == SV_OK)
+        r = set_arms(3, guard_a, guard_b);
+    if (r == SV_OK)
+        say("A bot stands beside you with both arms in guard. Type /test go to change the pose.");
+    return r;
+}
+
+static SvResult t_arm_go(void)
+{
+    SvVector guard_a = { 0.15f, 0.1f, -0.3f }, guard_b = { -0.15f, 0.1f, -0.3f };
+    SvVector punch = { 0.2f, 0.2f, -1.0f }, rest = { 0.0f, 0.0f, 0.0f };
+    SvResult r;
+    switch (arm_step % 3) {
+    case 0:
+        r = set_arms(1, punch, rest);
+        say("One arm stretches forward, as a punch. The other arm hangs as the game wants.");
+        break;
+    case 1:
+        r = set_arms(3, guard_a, guard_b);
+        say("Both arms go back to guard.");
+        break;
+    default:
+        r = set_arms(0, rest, rest);
+        say("Both arms go back to the game.");
+        break;
+    }
+    ++arm_step;
+    return r;
+}
+
+/* N80: the walk mode and the walk scale of a bot, on the same 40 units. */
+static SvResult run_to(void)
+{
+    SvPlayerState player = { sizeof player };
+    SvHumanState human = { sizeof human };
+    SvResult r = body(&player, &human);
+    if (r == SV_OK)
+        r = ai->destination(self, last_npc, offset(human.position, 40.0f, 0.0f, 0.0f));
+    return r;
+}
+
+static SvResult t_run(void)
+{
+    SvResult r = ai ? t_npc() : SV_INCOMPATIBLE;
+    run_step = 0;
+    if (r == SV_OK) {
+        touched |= T_AI;
+        r = ai->move_mode(self, last_npc, 0);
+    }
+    if (r == SV_OK)
+        r = run_to();
+    if (r == SV_OK)
+        say("The bot runs 40 units to the side (mode 0). Time it. Type /test go for the next speed.");
+    return r;
+}
+
+static SvResult t_run_go(void)
+{
+    SvResult r;
+    switch (run_step % 3) {
+    case 0:
+        r = ai->move_mode(self, last_npc, 1);
+        say("Mode 1: the bot walks as the game makes it. It should be about three times slower.");
+        break;
+    case 1:
+        r = ai->move_mode(self, last_npc, 0);
+        if (r == SV_OK)
+            r = set_float("human.walk_scale", last_npc_human, 3.0f);
+        run_on = r == SV_OK;
+        say("Mode 0 and walk scale 3: the bot runs about three times faster than a player.");
+        break;
+    default:
+        r = set_float("human.walk_scale", last_npc_human, 1.0f);
+        if (r == SV_OK)
+            r = ai->move_mode(self, last_npc, -1);
+        run_on = 0;
+        say("Both settings end: the bot walks as the game makes it.");
+        break;
+    }
+    if (r == SV_OK)
+        r = run_to();
+    ++run_step;
+    return r;
+}
+
 static const Test tests[] = {
     { "chat_all", "Sends one message to every client.", "The line 'TEST: every player sees this line.' appears in the chat.", t_chat_all, NULL },
     { "chat_private", "Sends a message to you only.", "You see the line. Other players would not.", t_chat_private, NULL },
@@ -3211,7 +3375,7 @@ static const Test tests[] = {
     { "aim_at", "Makes a bot. Type /test go to make it look at you, and again to look at a point above you.", "The bot turns its view to the target at once and keeps it for 10 seconds.", t_aim_at, t_aim_at_go },
     { "partial_input", "Makes a bot that walks 25 units, with its view fixed by the plugin.", "The bot walks to the side and does not turn its view for 10 seconds.", t_partial, NULL },
     { "street_list", "Lists the free street positions within 60 units of you.", "The count and the nearest position show. Stand near a street.", t_street_list, NULL },
-    { "vehicle_color", "Makes a car. Type /test go to change its color value.", "The server reports each value. The screen shows no change: the client does not take a color after the car exists.", t_color, t_color_go },
+    { "vehicle_color", "Makes a car. Type /test go to change its color value.", "The server reports each value and sends the creation event again. The car must change its color on the screen. The client also resets the tires of that car.", t_color, t_color_go },
     { "vehicle_key", "Puts you in a car. Type /test go to take the key away.", "The server reports key_away. The engine should stop.", t_key, t_key_go },
     { "input_lock", "Type /test go to lock your body and your view.", "You cannot walk, jump or shoot until the next go. Known: your own camera still turns on your screen, because the client moves it. Say no only if the body moves.", t_input_lock, t_input_lock_go },
     { "world_clock", "Reads the world clock. Type /test go to move it 18000 ahead.", "The clock changes and the sky may change. The next test puts it back.", t_clock, t_clock_go },
@@ -3228,6 +3392,9 @@ static const Test tests[] = {
     { "admin_car", "Guides you through /car NAME with color, distance, yaw and enter.", "The car has color 3, stands 10 units away, turns 90 degrees, and you can sit in the second one. It must not float.", t_admin_car, NULL },
     { "train_drive", "Drives the train that you look at, or makes a new one. Each go brakes it, releases it, speeds it up, slows it down, then turns a new train around.", "The train brakes and opens its door, goes again, goes fast, goes slowly, and later goes the other way. The state line shows the speed, the pieces and any derailment.", t_train_drive, t_train_drive_go },
     { "possess_keep", "Makes a bot and gives you its body, and the body keeps the team of the bot. Type /test go to give the body back.", "You control the bot. The message shows your team and the team of the body. After a go you have your own body again.", t_possess_keep, t_possess_go },
+    { "mission_shared", "Starts one acquisition of guards for teams 0 and 1 with the new call. Type /test go to read the slots, and again to cancel the first slot.", "Both teams hold a slot of the same mission. After the cancel, say if the mission left both lists.", t_acq, t_acq_go },
+    { "arm_pose", "Makes a bot with both arms in guard. Type /test go to punch with one arm, then guard again, then give the arms back.", "The arms of the bot follow the poses and the hands do not fall back at once.", t_arm, t_arm_go },
+    { "bot_run", "Makes a bot that runs 40 units (mode 0). Type /test go: mode 1 (walk), mode 0 with walk scale 3, then the game values.", "The bot runs, walks slowly, runs three times faster than a player, and walks again. Say what you see.", t_run, t_run_go },
 };
 
 /* ------------------------------------------------------------ flow */
