@@ -1316,6 +1316,12 @@ static SvResult t_target(void)
 
 static SvResult duel_apply(void)
 {
+    if (duel_stage < 0) {
+        SvResult wait = ai->shot_chance(self, duel_a, 0);
+        if (wait == SV_OK)
+            say("The shooter waits and does not shoot. Type /test go to start stage 0.");
+        return wait;
+    }
     static const uint32_t chance[3] = { 100, 0, 100 };
     static const uint32_t part[3] = { 2, 2, 1 };
     static const char *const text[3] = { "Stage 0: the first bot shoots the second bot, aiming at the head.",
@@ -1333,11 +1339,20 @@ static SvResult duel_apply(void)
 
 static SvResult t_duel_go(void)
 {
-    duel_stage = (duel_stage + 1) % 3;
+    duel_stage = duel_stage < 0 ? 0 : (duel_stage + 1) % 3;
     return ai ? duel_apply() : SV_INCOMPATIBLE;
 }
 
-static SvResult t_duel(void)
+/* The shooter joins the team of the tester, so it does not pick the tester as an enemy. The target gets another team. */
+static SvResult duel_teams(SvEntity shooter, SvEntity target, int32_t tester_team)
+{
+    SvResult r = set_int("player.team", shooter, tester_team);
+    if (r == SV_OK)
+        r = set_int("player.team", target, tester_team == 3 ? 4 : 3);
+    return r;
+}
+
+static SvResult t_duel_make(int hold)
 {
     SvPlayerState player = { sizeof player };
     SvHumanState human = { sizeof human };
@@ -1351,6 +1366,8 @@ static SvResult t_duel(void)
         r = arm_with(a_human, human.position, 6, 7, 1000);
     if (r == SV_OK)
         r = set_int("human.health", b_human, 1000);
+    if (r == SV_OK)
+        r = duel_teams(duel_a, duel_b, player.team);
     if (r != SV_OK)
         return r;
     duel_b_human = b_human;
@@ -1358,9 +1375,14 @@ static SvResult t_duel(void)
     duel_health = 1000;
     last_npc = duel_a;
     touched |= T_AI;
-    duel_stage = 0;
+    duel_stage = hold ? -1 : 0;
     r = ai->target(self, duel_a, b_human);
     return r == SV_OK ? duel_apply() : r;
+}
+
+static SvResult t_duel(void)
+{
+    return t_duel_make(1);
 }
 
 static SvResult t_seated(void)
@@ -1381,6 +1403,8 @@ static SvResult t_seated(void)
         r = arm(a_human, human.position);
     if (r == SV_OK)
         r = make_bot(beside(&human, -14.0f, 0.5f, 0.0f), "Target", &b_bot, &b_human);
+    if (r == SV_OK)
+        r = duel_teams(a_bot, b_bot, player.team);
     if (r != SV_OK)
         return r;
     last_npc = a_bot;
@@ -2985,7 +3009,7 @@ static SvResult t_train_stop_go(void)
 
 static SvResult t_accuracy(void)
 {
-    SvResult r = t_duel();
+    SvResult r = t_duel_make(0);
     /* The game aims the bot by itself. The aim posture is off here, so the shots follow the game rule. A bot does not shoot a human of its
      * own team that stands in its line of fire, so the target goes to another team. */
     if (r == SV_OK)
@@ -3553,6 +3577,15 @@ static void kick_by_name(const char *name)
     say("No player has that name.");
 }
 
+/* True when the old tester left, or when the new actor has the same account (a rejoin). */
+static int same_tester(SvEntity actor)
+{
+    SvPlayerState old = { sizeof old }, now = { sizeof now };
+    if (game->player(self, tester, &old) != SV_OK)
+        return 1;
+    return game->player(self, actor, &now) == SV_OK && old.account && old.account == now.account;
+}
+
 static SvResult SV_CALL test_command(SvOwner owner, uint64_t actor, const char *arguments)
 {
     char word[32];
@@ -3567,6 +3600,10 @@ static SvResult SV_CALL test_command(SvOwner owner, uint64_t actor, const char *
     word[length] = 0;
     if (!actor)
         return host->log(self, "The test room runs from the chat of an administrator.");
+    if (current && tester && actor != tester && same_tester(actor)) {
+        tester = actor;
+        say("Welcome back. The test room continues with your new connection.");
+    }
     if (current && tester && actor != tester && strcmp(word, "start")) {
         change->message_to(self, SV_MESSAGE_SERVER, actor, "Another administrator runs the test room.");
         return SV_OK;
