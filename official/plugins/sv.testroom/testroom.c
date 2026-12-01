@@ -3176,7 +3176,10 @@ static uint32_t acq_teams(void)
 
 static SvResult t_acq(void)
 {
-    SvResult r = mission ? mission->acquisition(self, 0, 3u, &acq_ref) : SV_INCOMPATIBLE;
+    SvResult r;
+    memset(&acq_ref, 0, sizeof acq_ref);
+    acq_ref.size = sizeof acq_ref;
+    r = mission ? mission->acquisition(self, 0, 3u, &acq_ref) : SV_INCOMPATIBLE;
     acq_step = 0;
     if (r == SV_OK) {
         mission_ref = acq_ref;
