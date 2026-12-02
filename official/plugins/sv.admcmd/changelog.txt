@@ -1,5 +1,6 @@
 Names work in place of numbers: /arm uzi works as /arm 5. The new /names command lists them.
 /car takes color=, enter, dist= and yaw=.
+A vehicle from /car starts 1 unit above the body of the target, not at the height of the head, so it does not fall from the air.
 Answers say in plain words what happened. The target gets a notice. The setting notify_target turns it off (on by default).
 A weapon goes to the other hand or to the inventory when the hand is full. Magazines go to the pockets.
 Failed and dangerous commands go to the Aya log.
