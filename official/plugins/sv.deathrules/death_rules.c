@@ -337,7 +337,7 @@ SV_EXPORT SvResult SV_CALL sv_plugin_entry(uint32_t abi, SvPlugin *plugin)
     memset(plugin, 0, sizeof *plugin);
     plugin->size = sizeof *plugin;
     plugin->abi = SV_PLUGIN_ABI;
-    strcpy(plugin->id, "murilopime.death_rules");
+    strcpy(plugin->id, "sv.deathrules");
     strcpy(plugin->version, "1.0.0");
     plugin->flags = SV_PLUGIN_LIVE;
     plugin->enable = enable;

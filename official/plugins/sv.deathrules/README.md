@@ -1,5 +1,7 @@
 # Death Rules
 
+An official plugin of the Workshop. Made by murilopime (MIT license).
+
 Three rules for deaths, each one on or off: instant death, no respawn wait, and death messages.
 
 ## Instant death

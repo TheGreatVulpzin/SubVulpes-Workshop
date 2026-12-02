@@ -1,5 +1,7 @@
 # Spawn Selector
 
+An official plugin of the Workshop. Made by murilopime (MIT license).
+
 Players who join the World mode appear at a place that you choose. The default place is the car dealership.
 
 ## How it works
