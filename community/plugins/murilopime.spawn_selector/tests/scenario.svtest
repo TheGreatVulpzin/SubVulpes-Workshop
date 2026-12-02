@@ -1,0 +1,40 @@
+# Spawn Selector. The bot step needs a helper plugin with a console command "testbot NAME" that makes a bot.
+# The runner delivers the spawn event on the next tick, as the server does.
+expect log "Plugin active: murilopime.spawn_selector"
+console plugins config murilopime.spawn_selector announce 1
+console plugins config murilopime.spawn_selector spread 0
+
+# A World mode spawn (team 7) goes to the dealership.
+spawn player Ana team=7
+tick 1
+expect log "Spawn Selector: Ana to 485.0 26.0 655.0, result 0."
+
+# A spawn outside the World mode (team 1) stays where the game put it.
+spawn player Bob team=1
+tick 1
+expect no-log "Spawn Selector: Bob"
+
+# A bot is never moved.
+console testbot Rex
+tick 1
+expect no-log "Spawn Selector: Rex"
+
+# The point is a live setting.
+console plugins config murilopime.spawn_selector x 100
+console plugins config murilopime.spawn_selector y 30.5
+console plugins config murilopime.spawn_selector z -200
+spawn player Cid team=7
+tick 1
+expect log "Spawn Selector: Cid to 100.0 30.5 -200.0, result 0."
+
+# A spread keeps the height and stays near the point.
+console plugins config murilopime.spawn_selector spread 16
+spawn player Eva team=7
+tick 1
+expect log "Spawn Selector: Eva to "
+expect no-log "Spawn Selector: Eva to 100.0 30.5 -200.0"
+
+# Values out of range are refused.
+console plugins config murilopime.spawn_selector spread 50
+expect log "Setting refused"
+expect no-failure
