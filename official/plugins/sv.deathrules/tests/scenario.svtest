@@ -1,0 +1,68 @@
+# Death Rules. Needs sv.admcmd beside it for the immortal command (god).
+# The runner does not run the simulation, so no death event comes and the messages need the game.
+# This scenario checks the instant death, the bodies that it spares and the settings.
+expect log "Plugin active: sv.deathrules"
+spawn player Ana
+spawn player Bob
+spawn player Cid admin=1
+
+# A fallen body (health 0) dies on the second tick. A hurt body (health 1) stays.
+set human.health Ana 0
+set human.health Bob 1
+tick 1
+expect prop human.health Ana 0
+tick 1
+expect prop human.health Ana -5
+expect prop human.health Bob 1
+
+# The god mode flag spares a fallen body.
+set player.godmode Bob 1
+set human.health Bob -2
+tick 3
+expect prop human.health Bob -2
+
+# /imortal puts the health back to 100 on each tick, so the body is never fallen on two ticks in a row.
+console god Cid
+expect log "Cid is now immortal."
+set human.health Cid 0
+tick 1
+expect prop human.health Cid 100
+console deaths
+expect log "1 instant deaths"
+
+# Heavy damage on two ticks in a row: even if this plugin writes -5 first, /imortal writes 100 in the same tick, and the
+# game only processes a death in the simulation after the plugins. The body stays alive.
+set human.health Cid 0
+tick 1
+set human.health Cid -3
+tick 1
+expect prop human.health Cid 100
+
+# Instant death off: a fallen body stays fallen.
+console plugins config sv.deathrules instant_death 0
+set player.godmode Bob 0
+tick 3
+expect prop human.health Bob -2
+console deaths
+expect log "Death Rules: instant death off at health 0 or less, no respawn wait on, messages on, bot deaths off."
+
+# On again: it dies after two ticks. log_kills writes it.
+console plugins config sv.deathrules log_kills 1
+console plugins config sv.deathrules instant_death 1
+tick 2
+expect prop human.health Bob -5
+expect log "Death Rules: instant death of Bob at health -2, result 0."
+
+# kill_health 9: a weak body with health 9 dies too, a body with 10 stays.
+console plugins config sv.deathrules kill_health 9
+set human.health Ana 100
+tick 1
+set human.health Ana 9
+spawn player Dan
+set human.health Dan 10
+tick 2
+expect prop human.health Ana -5
+expect prop human.health Dan 10
+expect log "Death Rules: instant death of Ana at health 9, result 0."
+
+expect no-failure
