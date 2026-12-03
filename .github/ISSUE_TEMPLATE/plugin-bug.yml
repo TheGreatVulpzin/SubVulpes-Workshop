@@ -1,0 +1,26 @@
+name: Plugin bug
+description: A plugin breaks or does not do what its page says. For a server problem, use the SubVulpes repository.
+labels: [bug, plugin]
+body:
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin id and version
+      description: For example sv.spawn 1.0.0.
+    validations: {required: true}
+  - type: input
+    id: server
+    attributes:
+      label: Server version
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to repeat it
+    validations: {required: true}
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Remove passwords, account names, tokens and `config.txt` from logs and screenshots before you attach them."
+      render: text

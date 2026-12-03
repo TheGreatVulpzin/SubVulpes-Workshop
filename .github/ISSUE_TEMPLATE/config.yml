@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Server or SDK problem
+    url: https://github.com/TheGreatVulpzin/SubVulpes/issues/new/choose
+    about: A bug in the server, the launcher or the plugin API goes to the SubVulpes repository.
