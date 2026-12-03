@@ -1,0 +1,610 @@
+{
+  "format": 1,
+  "generated": "2026-12-03T00:13:50Z",
+  "plugins": [
+    {
+      "id": "sv.admcmd",
+      "name": "Admin Commands",
+      "description": "Player tools and server commands.",
+      "author": "Vulpzin",
+      "version": "0.4.1",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "props",
+        "config",
+        "plugins"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.admcmd-0.4.1-native.svplugin",
+        "sha256": "1c44bffad99003cd4d247bb5e438b24a4275092bb7acaa0a8082cb703bdd350d",
+        "size": 86846
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "Names work in place of numbers: /arm uzi works as /arm 5. The new /names command lists them.\n/car takes color=, enter, dist= and yaw=.\nA vehicle from /car starts 1 unit above the body of the target, not at the height of the head, so it does not fall from the air.\nAnswers say in plain words what happened. The target gets a notice. The setting notify_target turns it off (on by default).\nA weapon goes to the other hand or to the inventory when the hand is full. Magazines go to the pockets.\nFailed and dangerous commands go to the Aya log.",
+      "versions": [
+        {
+          "version": "0.4.1",
+          "file": "packages/sv.admcmd-0.4.1-native.svplugin",
+          "sha256": "1c44bffad99003cd4d247bb5e438b24a4275092bb7acaa0a8082cb703bdd350d",
+          "size": 86846,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Names work in place of numbers: /arm uzi works as /arm 5. The new /names command lists them.\n/car takes color=, enter, dist= and yaw=.\nA vehicle from /car starts 1 unit above the body of the target, not at the height of the head, so it does not fall from the air.\nAnswers say in plain words what happened. The target gets a notice. The setting notify_target turns it off (on by default).\nA weapon goes to the other hand or to the inventory when the hand is full. Magazines go to the pockets.\nFailed and dangerous commands go to the Aya log.",
+          "capabilities": [
+            "read",
+            "write",
+            "props",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        },
+        {
+          "version": "0.4.0",
+          "file": "packages/sv.admcmd-0.4.0-native.svplugin",
+          "sha256": "ef98d7172829c806d60c3bd51fc24d9c1b64d9b7825a5c9018493f754778d750",
+          "size": 86877,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Names work in place of numbers: /arm uzi works as /arm 5. The new /names command lists them.\n/car takes color=, enter, dist= and yaw=.\nAnswers say in plain words what happened. The target gets a notice. The setting notify_target turns it off (on by default).\nA weapon goes to the other hand or to the inventory when the hand is full. Magazines go to the pockets.\nFailed and dangerous commands go to the Aya log.",
+          "capabilities": [
+            "read",
+            "write",
+            "props",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.ayalog",
+      "name": "Aya: Logging System",
+      "description": "One fixed log line for each action of an administrator, for other plugins to call.",
+      "author": "Vulpzin",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "config",
+        "plugins"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.ayalog-0.1.0-native.svplugin",
+        "sha256": "e3103fed188cd807671e54076d99a59c33f080236074a6f15176033c696d2cd4",
+        "size": 99299
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "First version. One fixed log line for each action of an administrator, for other plugins to call. It gives /logs and the node logging.view.",
+      "icon": "icons/sv.ayalog.png",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "file": "packages/sv.ayalog-0.1.0-native.svplugin",
+          "sha256": "e3103fed188cd807671e54076d99a59c33f080236074a6f15176033c696d2cd4",
+          "size": 99299,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "First version. One fixed log line for each action of an administrator, for other plugins to call. It gives /logs and the node logging.view.",
+          "capabilities": [
+            "read",
+            "write",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.bans",
+      "name": "Bans",
+      "description": "Bans that last after a restart, and kicks that let the player join again.",
+      "author": "Vulpzin",
+      "version": "0.2.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "storage",
+        "config",
+        "plugins"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.bans-0.2.0-native.svplugin",
+        "sha256": "6204635781cf6429affc41c51454741d9e7d987307262b34f95330616203b3a1",
+        "size": 71931
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "A player who is banned or kicked now sees a notice with the reason, then the connection ends a moment later.\n/ban acc:N bans an account by number, also when the player is offline. An offline ban needs the permission bans.offline.\nBans also refuse the address of the player. Turn it off with the setting ban_address.\n/ban PLAYER [TIME] [REASON] bans the account. TIME is 30m, 12h, 7d, 2w or perm.\n/unban N, /bans [PAGE] and /baninfo N manage the list. /kick PLAYER [REASON] disconnects a player, who can join again.\nEvery ban, unban and kick goes to the Aya log.",
+      "versions": [
+        {
+          "version": "0.2.0",
+          "file": "packages/sv.bans-0.2.0-native.svplugin",
+          "sha256": "6204635781cf6429affc41c51454741d9e7d987307262b34f95330616203b3a1",
+          "size": 71931,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "A player who is banned or kicked now sees a notice with the reason, then the connection ends a moment later.\n/ban acc:N bans an account by number, also when the player is offline. An offline ban needs the permission bans.offline.\nBans also refuse the address of the player. Turn it off with the setting ban_address.\n/ban PLAYER [TIME] [REASON] bans the account. TIME is 30m, 12h, 7d, 2w or perm.\n/unban N, /bans [PAGE] and /baninfo N manage the list. /kick PLAYER [REASON] disconnects a player, who can join again.\nEvery ban, unban and kick goes to the Aya log.",
+          "capabilities": [
+            "read",
+            "write",
+            "storage",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        },
+        {
+          "version": "0.1.1",
+          "file": "packages/sv.bans-0.1.1-native.svplugin",
+          "sha256": "85eb09a13c5ccd24d2edb9a492f2c295fc9a9941aa830afe2d1bb3d6a8261171",
+          "size": 71053,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Bans also refuse the address of the player now. Turn it off with the setting ban_address. This changes a new install only.\nFirst version. Bans last after a restart.\n/ban PLAYER [TIME] [REASON] bans the account. TIME is 30m, 12h, 7d, 2w or perm.\n/unban N, /bans [PAGE] and /baninfo N manage the list.\n/kick PLAYER [REASON] disconnects a player. The player can join again.\nA banned account cannot join. The setting ban_address also refuses the address (on by default).\nEvery ban, unban and kick goes to the Aya log.",
+          "capabilities": [
+            "read",
+            "write",
+            "storage",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        },
+        {
+          "version": "0.1.0",
+          "file": "packages/sv.bans-0.1.0-native.svplugin",
+          "sha256": "d78c13b7fcce27138abee5d0585fa4df0796c5b25d11e3b92ced59c50c9810c0",
+          "size": 71053,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "First version. Bans last after a restart.\n/ban PLAYER [TIME] [REASON] bans the account. TIME is 30m, 12h, 7d, 2w or perm.\n/unban N, /bans [PAGE] and /baninfo N manage the list.\n/kick PLAYER [REASON] disconnects a player. The player can join again.\nA banned account cannot join. The setting ban_address also refuses the address (off by default).\nEvery ban, unban and kick goes to the Aya log.",
+          "capabilities": [
+            "read",
+            "write",
+            "storage",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.deathrules",
+      "name": "Death Rules",
+      "description": "Instant death, no respawn wait and death messages, each one on or off. Made by murilopime.",
+      "author": "murilopime",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "MIT",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "props",
+        "config"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.deathrules-1.0.0-native.svplugin",
+        "sha256": "a381396a5927107ae7631336fab69a1f73ef37e79909ad00816a4c135cbd6243",
+        "size": 64906
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "First version in the Workshop.",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "packages/sv.deathrules-1.0.0-native.svplugin",
+          "sha256": "a381396a5927107ae7631336fab69a1f73ef37e79909ad00816a4c135cbd6243",
+          "size": 64906,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "First version in the Workshop.",
+          "capabilities": [
+            "read",
+            "write",
+            "props",
+            "config"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.jukebox",
+      "name": "MIDI Jukebox",
+      "description": "Play MIDI music with any game sound.",
+      "author": "Vulpzin",
+      "version": "0.2.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "config"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [
+        "audio",
+        "midi",
+        "music"
+      ],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.jukebox-0.2.0-native.svplugin",
+        "sha256": "2bc235f08258a0ef19dff872a0844d2a1b72798c7a40c5e9e0a410adf9bc6b03",
+        "size": 112305
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "Plays MIDI files with any game sound, from the console of the server.\nUses the sound table and the instrument table of the plugin.",
+      "versions": [
+        {
+          "version": "0.2.0",
+          "file": "packages/sv.jukebox-0.2.0-native.svplugin",
+          "sha256": "2bc235f08258a0ef19dff872a0844d2a1b72798c7a40c5e9e0a410adf9bc6b03",
+          "size": 112305,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Plays MIDI files with any game sound, from the console of the server.\nUses the sound table and the instrument table of the plugin.",
+          "capabilities": [
+            "read",
+            "write",
+            "config"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.patchouli",
+      "name": "Patchouli: Help System",
+      "description": "Help topics and text pages for the commands of all plugins.",
+      "author": "Vulpzin",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "plugins"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.patchouli-0.1.0-native.svplugin",
+        "sha256": "fa471ca04d0bec58cd80ed930acb9585fba3b258fed122b96d549ae0ed246a52",
+        "size": 107886
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "First version. Help topics and text pages for the commands of all plugins. It gives /help and /page.",
+      "icon": "icons/sv.patchouli.png",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "file": "packages/sv.patchouli-0.1.0-native.svplugin",
+          "sha256": "fa471ca04d0bec58cd80ed930acb9585fba3b258fed122b96d549ae0ed246a52",
+          "size": 107886,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "First version. Help topics and text pages for the commands of all plugins. It gives /help and /page.",
+          "capabilities": [
+            "read",
+            "write",
+            "plugins"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.permissions",
+      "name": "Permission System",
+      "description": "Groups, permission nodes and password login policy.",
+      "author": "Vulpzin",
+      "version": "0.3.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "props",
+        "storage",
+        "config",
+        "plugins"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.permissions-0.3.0-native.svplugin",
+        "sha256": "09a3d496e272a6f8601a6a889b2353592c8c2106d07dc87667f21ca6dd35ff20",
+        "size": 83859
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "Edit groups in a text file. /group export writes user/plugins/sv.permissions.groups.ini. /group reload reads it back.\nA file with an error changes nothing, and the answer says the line.\nOnly the owner group can reload. Group assignments to players still use /perm set.",
+      "versions": [
+        {
+          "version": "0.3.0",
+          "file": "packages/sv.permissions-0.3.0-native.svplugin",
+          "sha256": "09a3d496e272a6f8601a6a889b2353592c8c2106d07dc87667f21ca6dd35ff20",
+          "size": 83859,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Edit groups in a text file. /group export writes user/plugins/sv.permissions.groups.ini. /group reload reads it back.\nA file with an error changes nothing, and the answer says the line.\nOnly the owner group can reload. Group assignments to players still use /perm set.",
+          "capabilities": [
+            "read",
+            "write",
+            "props",
+            "storage",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        },
+        {
+          "version": "0.2.0",
+          "file": "packages/sv.permissions-0.2.0-native.svplugin",
+          "sha256": "e02447af265a838717c4eccc98271f1c9e5917f3bbf8112f750aee6e0536c1f1",
+          "size": 74473,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Groups of players, permission nodes and the password login policy. Nothing new in this release.",
+          "capabilities": [
+            "read",
+            "write",
+            "props",
+            "storage",
+            "config",
+            "plugins"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.spawn",
+      "name": "Spawn Selector",
+      "description": "Players who join the World mode appear at a chosen place. The default place is the car dealership. Made by murilopime.",
+      "author": "murilopime",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "MIT",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "config"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.spawn-1.0.0-native.svplugin",
+        "sha256": "d0ce9e43710df94b52ac926ae3aa47a81b2e255c34ef2bac3aca96861ae7a814",
+        "size": 63354
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "First version in the Workshop.",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "packages/sv.spawn-1.0.0-native.svplugin",
+          "sha256": "d0ce9e43710df94b52ac926ae3aa47a81b2e255c34ef2bac3aca96861ae7a814",
+          "size": 63354,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "First version in the Workshop.",
+          "capabilities": [
+            "read",
+            "write",
+            "config"
+          ],
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.status",
+      "name": "Status",
+      "description": "Adds the status command. It writes the state of the server to the log.",
+      "author": "Vulpzin",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.status-0.1.0-native.svplugin",
+        "sha256": "1f785f805a4fb06d8ad67e8b19c5dc29229b5f36c52d04b4502d8a32fd076d78",
+        "size": 62427
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "First version. The status command writes the state of the server to the log.",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "file": "packages/sv.status-0.1.0-native.svplugin",
+          "sha256": "1f785f805a4fb06d8ad67e8b19c5dc29229b5f36c52d04b4502d8a32fd076d78",
+          "size": 62427,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "First version. The status command writes the state of the server to the log.",
+          "runtime": "native"
+        }
+      ]
+    },
+    {
+      "id": "sv.testroom",
+      "name": "In-game Test Room",
+      "description": "Test cases that run inside the game, for server developers.",
+      "author": "Vulpzin",
+      "version": "0.3.1",
+      "kind": "plugin",
+      "source": "Official",
+      "license": "GPL-3.0-only",
+      "runtime": "native",
+      "capabilities": [
+        "read",
+        "write",
+        "ai",
+        "economy",
+        "mission",
+        "settings",
+        "storage",
+        "engine",
+        "shop",
+        "props",
+        "config",
+        "plugins",
+        "network"
+      ],
+      "min_api": 1,
+      "needs": [],
+      "tags": [],
+      "channel": "stable",
+      "package": {
+        "file": "packages/sv.testroom-0.3.1-native.svplugin",
+        "sha256": "f4a5f075b285b686417515367e32f2b6872358a563d1955302e2837176b711de",
+        "size": 121423
+      },
+      "thumbs": [],
+      "images": [],
+      "changelog": "Test cases that run inside the game. Start them with /test start.\nNew cases for the newer API: unpossess, chase effects, aim at a target, a partial input override, the street list, vehicle color and key, the input lock, the world clock, the train speed, the driver speed and the voice sounds (a bot and an item play a tone that the test room makes), the voice rules, a new train and its removal, the train stop count, the aim noise and the sight of a bot, an open street route, a shared acquisition for two teams, the arm pose of a bot, and the run mode and the walk scale of a bot. The train case now also runs at speed 3.0, which the game never tested.\nThis version needs a server and an SDK with those calls.",
+      "versions": [
+        {
+          "version": "0.3.1",
+          "file": "packages/sv.testroom-0.3.1-native.svplugin",
+          "sha256": "f4a5f075b285b686417515367e32f2b6872358a563d1955302e2837176b711de",
+          "size": 121423,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Test cases that run inside the game. Start them with /test start.\nNew cases for the newer API: unpossess, chase effects, aim at a target, a partial input override, the street list, vehicle color and key, the input lock, the world clock, the train speed, the driver speed and the voice sounds (a bot and an item play a tone that the test room makes), the voice rules, a new train and its removal, the train stop count, the aim noise and the sight of a bot, an open street route, a shared acquisition for two teams, the arm pose of a bot, and the run mode and the walk scale of a bot. The train case now also runs at speed 3.0, which the game never tested.\nThis version needs a server and an SDK with those calls.",
+          "capabilities": [
+            "read",
+            "write",
+            "ai",
+            "economy",
+            "mission",
+            "settings",
+            "storage",
+            "engine",
+            "shop",
+            "props",
+            "config",
+            "plugins",
+            "network"
+          ],
+          "runtime": "native"
+        },
+        {
+          "version": "0.3.0",
+          "file": "packages/sv.testroom-0.3.0-native.svplugin",
+          "sha256": "7689d13399503f4aa37a6f3a706d8119dbd84a39cac32b7bf53c8998e094ad61",
+          "size": 108816,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Test cases that run inside the game. Start them with /test start.\nThis version adds more cases for the plugin API: reads, AI, economy, missions, shops, settings and sounds.",
+          "capabilities": [
+            "read",
+            "write",
+            "ai",
+            "economy",
+            "mission",
+            "settings",
+            "storage",
+            "engine",
+            "shop",
+            "props",
+            "config",
+            "plugins",
+            "network"
+          ],
+          "runtime": "native"
+        },
+        {
+          "version": "0.2.18",
+          "file": "packages/sv.testroom-0.2.18-native.svplugin",
+          "sha256": "699fb3ab2b375ac64e3cedd77a664608ad7b719327d9012f380b489b9d17b339",
+          "size": 104127,
+          "min_api": 1,
+          "channel": "stable",
+          "changelog": "Test cases that run inside the game. Start them with /test start.\nThis version adds more cases for the plugin API: reads, AI, economy, missions, shops, settings and sounds.",
+          "capabilities": [
+            "read",
+            "write",
+            "ai",
+            "economy",
+            "mission",
+            "settings",
+            "storage",
+            "engine",
+            "shop",
+            "props",
+            "config",
+            "plugins",
+            "network"
+          ],
+          "runtime": "native"
+        }
+      ]
+    }
+  ]
+}
