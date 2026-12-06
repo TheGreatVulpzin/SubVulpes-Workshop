@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import build_index  # noqa: E402
 
 MANIFEST = 'id={id}\nversion=0.1.0\nlibrary=lib.dll\napi=1\nlive=1\nlicense=GPL-3.0-only\n'
+MOD_MANIFEST = 'id={id}\nname=Demo Map\nversion=0.1.0\nmin_api=1\nlicense=GPL-3.0-only\n'
 
 
 def make_png(size):
@@ -39,6 +40,23 @@ def plugin(root, seal, plugin_id, extra='', icon=None, shots=0, manifest=None):
         (folder / 'screenshots').mkdir()
         for n in range(shots):
             (folder / 'screenshots' / f'shot{n}.png').write_bytes(make_png(80 + n))
+    return folder
+
+
+def mod(root, seal, mod_id, extra='', icon=None, map_file=True, manifest=None):
+    folder = root / seal / 'mods' / mod_id
+    folder.mkdir(parents=True)
+    text = manifest if manifest is not None else MOD_MANIFEST.format(id=mod_id) + extra
+    (folder / 'mod.ini').write_text(text, encoding='utf-8')
+    if map_file:
+        (folder / 'data').mkdir()
+        (folder / 'data' / 'city.sbc').write_bytes(b'SBC' + mod_id.encode())
+    else:
+        (folder / 'texture').mkdir()
+        (folder / 'texture' / 'a.png').write_bytes(make_png(8))
+    (folder / 'README.md').write_text('The page of the Workshop.', encoding='utf-8')
+    if icon is not None:
+        (folder / 'icon.png').write_bytes(icon)
     return folder
 
 
@@ -152,11 +170,69 @@ class BuildIndexTests(unittest.TestCase):
             plugin(self.root, 'community', 'a.kind', extra)
             self.refused(needle)
 
-    def test_mods_and_bundles_are_refused(self):
-        for kind in ('mods', 'bundles'):
-            (self.root / 'community' / kind / 'x').mkdir()
-            self.refused('not accepted yet')
-            (self.root / 'community' / kind / 'x').rmdir()
+    def test_mod_entry_and_package(self):
+        mod(self.root, 'official', 'demo.map', 'author=Vulpzin\nrequires=base.map@1.0\ntags=demo\n', icon=make_png(128))
+        index = self.build()
+        entry = index['plugins'][0]
+        self.assertEqual(entry['kind'], 'mod')
+        self.assertEqual(entry['source'], 'Official')
+        self.assertEqual(entry['min_api'], 1)
+        self.assertEqual(entry['requires'], ['base.map@1.0'])
+        self.assertTrue(entry['map'])
+        self.assertEqual(entry['icon'], 'icons/demo.map.png')
+        self.assertEqual(entry['package']['file'], 'packages/demo.map-0.1.0.svmod')
+        package = self.out / entry['package']['file']
+        data = package.read_bytes()
+        self.assertEqual(data[:4], b'SVMD')
+        self.assertEqual(hashlib.sha256(data).hexdigest(), entry['package']['sha256'])
+        self.assertEqual(len(data), entry['package']['size'])
+        # The table: mod.ini and the city, and neither the icon nor the readme of the page.
+        count = struct.unpack('<I', data[8:12])[0]
+        at, names = 16, []
+        for _ in range(count):
+            length = struct.unpack('<I', data[at:at + 4])[0]
+            at += 4
+            names.append(data[at:at + length].decode())
+            at += length + 4 + 32
+        self.assertEqual(names, ['data/city.sbc', 'mod.ini'])
+        self.assertEqual(entry['versions'][0]['map'], True)
+        self.assertEqual(entry['versions'][0]['requires'], ['base.map@1.0'])
+
+    def test_mod_without_a_map(self):
+        mod(self.root, 'community', 'demo.look', map_file=False)
+        entry = self.build()['plugins'][0]
+        self.assertFalse(entry['map'])
+        self.assertEqual(entry['versions'][0]['map'], False)
+
+    def test_mod_rules(self):
+        folder = mod(self.root, 'community', 'a.script')
+        (folder / 'scripts').mkdir()
+        (folder / 'scripts' / 'a.lua').write_text('x')
+        self.refused('data only')
+        shutil.rmtree(folder)
+        folder = mod(self.root, 'community', 'a.escape')
+        (folder / 'texture').mkdir(exist_ok=True)
+        (folder / 'texture' / 'run.exe').write_bytes(b'MZ')
+        self.refused('data only')
+        shutil.rmtree(folder)
+        folder = mod(self.root, 'community', 'a.empty')
+        (folder / 'data' / 'city.sbc').unlink()
+        (folder / 'data').rmdir()
+        self.refused('no file in a game slot')
+        shutil.rmtree(folder)
+        mod(self.root, 'community', 'a.nolicense',
+            manifest='id=a.nolicense\nname=N\nversion=1\nmin_api=1\n')
+        self.refused('no license')
+
+    def test_mod_package_is_deterministic(self):
+        mod(self.root, 'official', 'demo.map')
+        first = self.build()['plugins'][0]['package']
+        second = self.build()['plugins'][0]['package']
+        self.assertEqual(first, second)
+
+    def test_bundles_are_refused(self):
+        (self.root / 'community' / 'bundles' / 'x').mkdir()
+        self.refused('bundles')
 
     def test_same_id_in_two_seals(self):
         plugin(self.root, 'official', 'sv.one')

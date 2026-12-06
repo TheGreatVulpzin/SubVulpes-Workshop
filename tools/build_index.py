@@ -56,6 +56,21 @@ def read_manifest(path):
     return values
 
 
+def read_mod_manifest(path):
+    """The values of mod.ini: key=value lines with no section. A key that appears twice is refused."""
+    values = {}
+    for raw in path.read_text(encoding='utf-8').splitlines():
+        line = raw.strip()
+        if not line or line.startswith(('#', ';')) or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key = key.strip()
+        if key in values:
+            raise Refused(f'{path}: the key {key} appears twice.')
+        values[key] = value.strip()
+    return values
+
+
 def png_size(data):
     """The size of a PNG from its header, or None when the data is not a PNG."""
     if len(data) < 24 or data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
@@ -95,6 +110,10 @@ def version_item(entry):
             'size': entry['package']['size'], 'min_api': entry['min_api'], 'channel': entry['channel']}
     for key in ('server_min', 'changelog', 'breaking', 'capabilities', 'runtime'):
         if entry.get(key):
+            item[key] = entry[key]
+    # A mod carries its requirements and whether it brings map files. False is a value here.
+    for key in ('requires', 'map'):
+        if key in entry:
             item[key] = entry[key]
     return item
 
@@ -193,6 +212,100 @@ def check_folder(folder, server_exe):
     return values
 
 
+# A mod: the slots of the host (asset_slots.c of SubVulpes) and a data-only rule.
+MOD_SLOTS = (('texture', '.png'), ('data/texture', '.png'), ('sound', '.wav'), ('model', '.csm'),
+             ('data/building', '.sbb'), ('data/block', '.sbl'))
+CODE_EXTENSIONS = {'.exe', '.dll', '.bat', '.cmd', '.ps1', '.psm1', '.py', '.js', '.lua', '.vbs', '.scr',
+                   '.com', '.msi', '.jar', '.zip', '.7z', '.rar', '.svmod', '.svplugin', '.lib', '.a',
+                   '.so', '.dylib', '.lnk', '.url', '.reg'}
+
+
+def mod_file_names(folder):
+    """The files of the mod that go into the .svmod: mod.ini, urls.txt and the files of a slot.
+    The icon, the pictures, the notes and the readme are files of the Workshop page only."""
+    names = []
+    for path in folder.rglob('*'):
+        if path.is_dir() or path.is_symlink():
+            continue
+        name = path.relative_to(folder).as_posix()
+        if any(part.startswith('.') for part in name.split('/')):
+            continue
+        if name == 'icon.png' or name.startswith('screenshots/'):
+            continue
+        if name in ('mod.ini', 'urls.txt'):
+            names.append(name)
+            continue
+        if name == 'data/city.sbc' or (name.startswith('data/building/') and name.endswith('.sbb')) or \
+                (name.startswith('data/block/') and name.endswith('.sbl')) or \
+                any(name.startswith(slot + '/') and name.endswith(ext) for slot, ext in MOD_SLOTS):
+            names.append(name)
+    return sorted(names)
+
+
+def slot_files(folder):
+    """The files of the mod in a game slot. mod.ini and urls.txt are not content of a slot."""
+    return [name for name in mod_file_names(folder) if name not in ('mod.ini', 'urls.txt')]
+
+
+def check_mod_folder(folder):
+    """The rules of a mod folder: id, name, version, min_api, data only and a file in a slot."""
+    manifest_path = folder / 'mod.ini'
+    if not manifest_path.is_file():
+        raise Refused(f'{folder}: no mod.ini.')
+    values = read_mod_manifest(manifest_path)
+    for key in ('id', 'name', 'version', 'min_api', 'license'):
+        if not values.get(key):
+            raise Refused(f'{folder}: the mod.ini has no {key}.')
+    if not ID_RULE.match(values['id']) or '..' in values['id']:
+        raise Refused(f'{folder}: the id is not valid.')
+    if values['id'] != folder.name:
+        raise Refused(f'{folder}: the folder name must be the id.')
+    try:
+        api = int(values['min_api'])
+    except ValueError:
+        raise Refused(f'{manifest_path}: min_api is not a number.')
+    if api < 1:
+        raise Refused(f'{manifest_path}: min_api must be 1 or more.')
+    for path in folder.rglob('*'):
+        if path.is_symlink():
+            raise Refused(f'{path}: a link is not allowed in a mod.')
+        if not path.is_file():
+            continue
+        name = path.relative_to(folder).as_posix()
+        if path.suffix.lower() in CODE_EXTENSIONS or '/scripts/' in '/' + name:
+            raise Refused(f'{path}: a mod holds data only.')
+    if not slot_files(folder):
+        raise Refused(f'{folder}: the mod has no file in a game slot.')
+    return values
+
+
+def mod_has_map(folder):
+    for name in mod_file_names(folder):
+        if name == 'data/city.sbc' or (name.startswith('data/building/') and name.endswith('.sbb')) or \
+                (name.startswith('data/block/') and name.endswith('.sbl')):
+            return True
+    return False
+
+
+def pack_mod(folder, values, out):
+    """Packs a mod folder with tools/build_mod.ps1. The tool writes a deterministic .svmod."""
+    script = Path(__file__).resolve().parent / 'build_mod.ps1'
+    packages = out / 'packages'
+    packages.mkdir(parents=True, exist_ok=True)
+    tool = shutil.which('powershell') or shutil.which('pwsh')
+    if not tool:
+        raise Refused('The build needs PowerShell for tools/build_mod.ps1.')
+    result = subprocess.run([tool, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
+                             '-Folder', str(folder), '-Out', str(packages)],
+                            capture_output=True, text=True, timeout=600)
+    if result.returncode != 0:
+        raise Refused(f'{folder}: the packer refused the mod:\n{result.stdout}{result.stderr}')
+    package = packages / f'{values["id"]}-{values["version"]}.svmod'
+    if not package.is_file():
+        raise Refused(f'{folder}: the packer made no package.')
+    return package
+
+
 def stage_of(folder, values):
     """A temporary folder with the files of the package only. The source folder holds more."""
     stage = Path(tempfile.mkdtemp(prefix='workshop-'))
@@ -262,8 +375,55 @@ def build_entry(seal, folder, values, out, server_exe):
     return entry
 
 
+def build_mod_entry(seal, folder, values, out):
+    """The index entry of a mod and its .svmod package. The icon, the pictures and the notes are not in the package."""
+    package = pack_mod(folder, values, out)
+    data = package.read_bytes()
+    entry = {
+        'id': values['id'],
+        'name': values.get('name', values['id']),
+        'description': values.get('description', ''),
+        'author': values.get('author', ''),
+        'version': values['version'],
+        'kind': 'mod',
+        'source': SEALS[seal],
+        'license': values.get('license', ''),
+        'min_api': int(values['min_api']),
+        'requires': [item.strip() for item in values.get('requires', '').split(',') if item.strip()],
+        'map': mod_has_map(folder),
+        'tags': [t for t in values.get('tags', '').split(',') if t],
+        'channel': values.get('channel', 'stable'),
+        'package': {'file': f'packages/{package.name}', 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)},
+        'thumbs': [],
+        'images': [],
+    }
+    for key, name, limit, one_line in (('changelog', 'changelog.txt', CHANGELOG_MAX, False), ('breaking', 'breaking.txt', BREAKING_MAX, True)):
+        note = read_note(folder, name, limit, one_line)
+        if note:
+            entry[key] = note
+    if values.get('homepage'):
+        entry['homepage'] = values['homepage']
+    icon = folder / 'icon.png'
+    if icon.is_file():
+        check_icon(icon.read_bytes(), folder)
+        (out / 'icons').mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(icon, out / 'icons' / f'{values["id"]}.png')
+        entry['icon'] = f'icons/{values["id"]}.png'
+    for number, picture in enumerate(pictures(folder), 1):
+        extension = picture.suffix.lower()
+        (out / 'images').mkdir(parents=True, exist_ok=True)
+        (out / 'thumbs').mkdir(parents=True, exist_ok=True)
+        image_name = f'{values["id"]}-{number}{extension}'
+        thumb_name = f'{values["id"]}-{number}.jpg' if extension == '.jpg' else f'{values["id"]}-{number}.png'
+        shutil.copyfile(picture, out / 'images' / image_name)
+        make_thumb(picture, out / 'thumbs' / thumb_name)
+        entry['images'].append(f'images/{image_name}')
+        entry['thumbs'].append(f'thumbs/{thumb_name}')
+    return entry
+
+
 def content_folders(root):
-    """The plugin folders as (seal, folder). A folder of mods or bundles with content is refused for now."""
+    """The content folders as (seal, kind, folder). Only plugins and mods are accepted; a bundle is refused."""
     found = []
     for seal in SEALS:
         for kind in KINDS:
@@ -271,12 +431,12 @@ def content_folders(root):
             if not base.is_dir():
                 continue
             children = [c for c in sorted(base.iterdir()) if c.name != '.gitkeep']
-            if kind != 'plugins' and children:
-                raise Refused(f'{base}: mods and bundles are not accepted yet.')
+            if kind == 'bundles' and children:
+                raise Refused(f'{base}: bundles are not accepted yet.')
             for child in children:
                 if not child.is_dir():
                     raise Refused(f'{child}: only folders belong here.')
-                found.append((seal, child))
+                found.append((seal, kind, child))
     return found
 
 
@@ -285,12 +445,16 @@ def build(root, out, server_exe=None, generated=None, previous=None):
         shutil.rmtree(out)
     out.mkdir(parents=True)
     entries, seen = [], set()
-    for seal, folder in content_folders(root):
-        values = check_folder(folder, server_exe)
+    for seal, kind, folder in content_folders(root):
+        if kind == 'plugins':
+            values = check_folder(folder, server_exe)
+        else:
+            values = check_mod_folder(folder)
         if values['id'] in seen:
             raise Refused(f'{folder}: the id {values["id"]} exists twice.')
         seen.add(values['id'])
-        entries.append(build_entry(seal, folder, values, out, server_exe))
+        entries.append(build_entry(seal, folder, values, out, server_exe) if kind == 'plugins'
+                       else build_mod_entry(seal, folder, values, out))
     entries.sort(key=lambda e: e['id'])
     # The list of versions: this build first, then the versions of the last published index, newest first.
     for entry in entries:
@@ -329,7 +493,7 @@ def main():
     except Refused as error:
         print(f'REFUSED: {error}', file=sys.stderr)
         return 1
-    print(f'{len(index["plugins"])} plugins in the index.')
+    print(f'{len(index["plugins"])} items in the index.')
     return 0
 
 
